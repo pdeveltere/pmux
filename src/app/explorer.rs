@@ -199,8 +199,41 @@ impl App {
         if !rel.is_empty() {
             items.push(item("Copy relative path", Action::Copy(rel)));
         }
-        items.push(item(platform::REVEAL_LABEL, Action::Reveal(path)));
+        items.push(item(platform::REVEAL_LABEL, Action::Reveal(path.clone())));
+        if i > 0 {
+            items.push(sep());
+            items.push(item("Move to Trash  ⌘⌫", Action::Trash(path)));
+        }
         self.show_menu(items, x, y);
+    }
+
+    /// ⌘⌫ in the explorer: trash the selected row (never the root).
+    pub(super) fn trash_selected(&mut self) {
+        let Some(p) = self.explorer().and_then(|e| (e.sel > 0).then(|| e.entries.get(e.sel)).flatten()).map(|en| en.path.clone()) else { return };
+        self.trash_file(&p);
+    }
+
+    /// Move `p` to the Trash and refresh the tree. The selection moves to the row that takes its place.
+    pub(super) fn trash_file(&mut self, p: &Path) {
+        if self.explorer().is_some_and(|e| e.root == p) {
+            return self.say("can't trash the worktree root");
+        }
+        if let Err(err) = platform::trash(p) {
+            return self.say(format!("couldn't trash {}: {err}", util::file_name(p)));
+        }
+        self.say(format!("moved {} to Trash", util::file_name(p)));
+        let vis = self.files_visible_rows();
+        if let Some(e) = self.explorer_mut() {
+            let at = e.entries.iter().position(|en| en.path == p);
+            e.open.retain(|d| !d.starts_with(p));
+            e.rebuild();
+            if let Some(i) = at {
+                e.sel = i.min(e.entries.len() - 1);
+            }
+            e.reveal_sel(vis);
+        }
+        self.files_rewatch();
+        self.refresh_status();
     }
 
     /// Open a file in `$EDITOR`, in a new terminal tab of the current view (the shell stays when the editor quits).

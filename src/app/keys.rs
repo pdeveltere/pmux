@@ -45,6 +45,9 @@ impl App {
             return self.finder_key(k, ch);
         }
         // App shortcuts on Cmd (Super).
+        if m.super_key() && self.focus == Focus::Files && self.prompt.is_none() && input::named(k) == Some(NamedKey::Backspace) {
+            return self.trash_selected();
+        }
         if m.super_key() {
             if self.prompt.is_none()
                 && (self.editor_cmd_key(k, ch) || self.search_cmd_key(k) || self.term_find_cmd_key(ch))

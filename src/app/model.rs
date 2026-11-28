@@ -194,6 +194,8 @@ pub enum Action {
     Terminal(PathBuf),
     /// Expand/collapse an explorer folder.
     FileToggle(PathBuf),
+    /// Move an explorer file or folder to the Trash.
+    Trash(PathBuf),
     Delete(Close),
     Sep,
 }

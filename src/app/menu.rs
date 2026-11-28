@@ -127,6 +127,7 @@ impl App {
                     self.files_toggle(i);
                 }
             }
+            Action::Trash(p) => self.trash_file(&p),
             Action::Delete(c) => self.request_close(c),
             Action::Sep => {}
         }
