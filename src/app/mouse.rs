@@ -1,6 +1,6 @@
 //! Mouse: hover state and cursor shape, clicks, panel resizing, row drags, the wheel.
 use super::pane::MouseKind;
-use super::{proj_key, ws_key, App, Drag, Edge, Row, TabHit};
+use super::{proj_key, ws_key, App, Drag, Edge, Pane, Row, TabHit};
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
@@ -91,8 +91,12 @@ impl App {
                 plus = true;
             } else if self.sidebar_rect().contains(x, y) {
                 hover = self.sidebar_row_at(y);
-            } else if self.pane_body_at(x, y).is_some() {
-                icon = CursorIcon::Text;
+            } else if let Some(pr) = self.pane_body_at(x, y) {
+                // ⌘ over a link in a terminal: it's clickable.
+                let on_link = self.mods.super_key()
+                    && self.panes.get(&pr.id).is_some_and(Pane::is_term)
+                    && self.term_point(pr.id, x, y).and_then(|(pt, _)| self.link_at(pr.id, pt)).is_some();
+                icon = if on_link { CursorIcon::Pointer } else { CursorIcon::Text };
             }
             tab = self.tab_at(x, y);
             if plus || hover.is_some() || file.is_some() || tab.is_some() || agent.is_some() {
@@ -221,6 +225,12 @@ impl App {
         }
         if !pr.body.contains(x, y) {
             return;
+        }
+        // ⌘-click opens a link, even in apps that take the mouse.
+        if b == MouseButton::Left && self.mods.super_key() {
+            if let Some(link) = self.term_point(pr.id, x, y).and_then(|(pt, _)| self.link_at(pr.id, pt)) {
+                return self.open_link(link);
+            }
         }
         // Apps with mouse reporting get the click; Shift selects anyway (as in other terminals).
         if self.panes[&pr.id].vt.mode().intersects(TermMode::MOUSE_MODE) && !self.mods.shift_key() {

@@ -13,6 +13,7 @@ mod find;
 mod follow;
 mod keys;
 mod layout;
+mod links;
 mod menu;
 mod merged;
 mod model;
