@@ -22,6 +22,7 @@ mod pane;
 mod psearch;
 mod restore;
 mod sidebar;
+mod wait;
 
 pub use agents::{ago, AgentRow, Group, AGENTS_SHARE};
 pub use layout::*;
@@ -190,6 +191,8 @@ pub struct App {
     pub raise: bool,
     /// What notifications know: each agent's last state, which have one posted, the badge.
     pub attention: attention::Attention,
+    /// `pmux wait` calls not answered yet.
+    waits: Vec<wait::Wait>,
     socket: PathBuf,
     tx: Tx,
     /// Link to the background pmux holding the terminals (`None` until attached, or after it stopped).
@@ -306,6 +309,7 @@ impl App {
             window_focused: true,
             raise: false,
             attention: Default::default(),
+            waits: Vec::new(),
             socket,
             hold: None,
             saved_last: None,
@@ -374,6 +378,9 @@ impl App {
             // Answered once git has looked up the folders' repos, off the UI thread.
             Ev::Api(mut req, rtx) if req.args.len() == 2 && req.args[0] == "import" => {
                 self.start_import(req.args.remove(1), rtx);
+            }
+            Ev::Api(req, rtx) if req.args.first().map(String::as_str) == Some("wait") => {
+                self.api_wait(&req.args, req.caller.as_deref(), rtx);
             }
             Ev::Api(req, rtx) => {
                 let r = self.on_api(&req);
@@ -684,6 +691,7 @@ impl App {
             .chain(flash)
             .chain(tooltip)
             .chain(self.agents_deadline())
+            .chain(self.waits_deadline())
             .min()
     }
 }

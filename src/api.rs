@@ -22,6 +22,8 @@ Identity:
 Coordinate:
   pmux read %2 40           last 40 lines of pane %2
   pmux send %2 \"text\"       type text + Enter into pane %2 (a poke, not durable)
+  pmux wait %2              block until %2 stops working; prints idle|waiting|done|error
+  pmux wait %2 --match RE --timeout 60   block until a line of its screen matches
   pmux new claude           open a pane next to you and run a command in it
   pmux open src/x.rs        show a file to the operator in an editor tab (no focus change)
 
@@ -131,19 +133,30 @@ pub fn client(mut args: Vec<String>) -> i32 {
             }
         }
     }
-    let Some(mut s) = connect() else {
-        eprintln!("pmux: no pmux window open (open one with `pmux`)");
-        return 1;
-    };
+    let wait = args.first().map(String::as_str) == Some("wait");
     let req = Request { caller: std::env::var("PMUX_PANE").ok(), args };
     let mut msg = serde_json::to_string(&req).unwrap();
     msg.push('\n');
-    if s.write_all(msg.as_bytes()).is_err() {
-        return 1;
-    }
-    let mut buf = String::new();
-    let _ = s.read_to_string(&mut buf);
-    match serde_json::from_str::<Reply>(&buf) {
+    let reply = loop {
+        let Some(mut s) = connect() else {
+            eprintln!("pmux: no pmux window open (open one with `pmux`)");
+            return 1;
+        };
+        if s.write_all(msg.as_bytes()).is_err() {
+            return 1;
+        }
+        let mut buf = String::new();
+        let _ = s.read_to_string(&mut buf);
+        let r = serde_json::from_str::<Reply>(&buf);
+        // The window closed (or is being relaunched) during a `wait`: wait for the next one.
+        let gone = |r: &Reply| !r.ok && (r.out == "pmux closed" || r.out.contains("needs the pmux window open"));
+        if wait && r.as_ref().map_or(true, gone) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            continue;
+        }
+        break r;
+    };
+    match reply {
         Ok(r) if r.ok => {
             print!("{}", r.out);
             if !r.out.is_empty() && !r.out.ends_with('\n') {

@@ -45,6 +45,7 @@ usage:
   pmux whoami               this pane
   pmux read <pane> [n]      last n lines of a pane's screen
   pmux send <pane> <text>   type text + Enter into a pane
+  pmux wait <pane> [state…] wait until it stops working (or --match <regex>, --timeout <s>)
   pmux new [cmd...]         open a pane next to this one (optionally run cmd)
   pmux new --tab [cmd...]   open a pane in a new tab of this worktree
   pmux open <file>          open a file in an editor tab of this worktree
@@ -234,6 +235,7 @@ impl ApplicationHandler<Ev> for Runner {
         if std::mem::take(&mut app.raise) {
             w.focus_window();
         }
+        app.check_waits();
         if app.dirty {
             app.sync_layout();
             // Hidden: stay dirty, so becoming visible draws. A `pmux snapshot` still gets its frame.

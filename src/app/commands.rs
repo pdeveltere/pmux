@@ -22,7 +22,7 @@ fn state_str(p: &Pane) -> &'static str {
 
 impl App {
     /// A pane by `%N`, `N`, `self` (the caller) or title.
-    fn resolve(&self, r: &str, caller: Option<&str>) -> Option<u32> {
+    pub(super) fn resolve(&self, r: &str, caller: Option<&str>) -> Option<u32> {
         let r = if r == "self" { caller? } else { r };
         if let Ok(n) = r.trim_start_matches('%').parse::<u32>() {
             return self.panes.contains_key(&n).then_some(n);

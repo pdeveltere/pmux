@@ -73,7 +73,7 @@ pub struct Pane {
     /// When the current burst of output began.
     work_start: Instant,
     last_output: Instant,
-    last_input: Instant,
+    pub(super) last_input: Instant,
     pub rows: usize,
     pub cols: usize,
 }
