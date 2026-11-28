@@ -17,6 +17,9 @@ use winit::keyboard::NamedKey;
 
 type Term = alacritty_terminal::Term<crate::term::Listener>;
 
+/// Find in terminals is off for now: ⌘F goes to the terminal like any other key.
+const ENABLED: bool = false;
+
 #[derive(Default)]
 pub struct TermFind {
     pub query: String,
@@ -101,6 +104,9 @@ impl App {
 
     /// ⌘ keys for a terminal's find bar; true when handled.
     pub(super) fn term_find_cmd_key(&mut self, ch: Option<char>) -> bool {
+        if !ENABLED {
+            return false;
+        }
         let Some(id) = self.focused().filter(|_| self.focus == Focus::Panes) else { return false };
         if !self.panes.get(&id).is_some_and(super::Pane::is_term) {
             return false;
