@@ -78,16 +78,6 @@ fn pick(fs: &FontSystem, names: &[&str]) -> Option<String> {
         .map(std::string::ToString::to_string)
 }
 
-/// Zed's default fonts (bundled, OFL): Lilex for buffer/terminal, IBM Plex Sans for UI.
-const BUNDLED: &[&[u8]] = &[
-    include_bytes!("../assets/fonts/Lilex-Regular.ttf"),
-    include_bytes!("../assets/fonts/Lilex-Bold.ttf"),
-    include_bytes!("../assets/fonts/Lilex-Italic.ttf"),
-    include_bytes!("../assets/fonts/Lilex-BoldItalic.ttf"),
-    include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"),
-    include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf"),
-];
-
 /// Zed's default `buffer_font_size` (terminal inherits it).
 pub const MONO_PT: f32 = 15.0;
 /// Zed's `ui_font_size` is 16 and its default label is 0.875rem = 14px; our base label is 13pt.
@@ -95,20 +85,16 @@ const UI_SCALE: f32 = 16.0 * 0.875 / 13.0;
 
 impl Fonts {
     pub fn new(scale: f32) -> Self {
-        let mut fs = FontSystem::new();
-        for f in BUNDLED {
-            fs.db_mut().load_font_data(f.to_vec());
-        }
+        let fs = FontSystem::new();
         let mono = pick(
             &fs,
-            &["Lilex", "JetBrains Mono", "SF Mono", "Menlo", "DejaVu Sans Mono", "Consolas", "Liberation Mono"],
+            &[".SF NS Mono", "SF Mono", "Menlo", "DejaVu Sans Mono", "Consolas", "Liberation Mono"],
         )
         .unwrap_or_else(|| "monospace".into());
         let ui = pick(
             &fs,
             &[
-                "IBM Plex Sans",
-                "Inter",
+                "System Font",
                 "SF Pro Text",
                 "SF Pro",
                 "Helvetica Neue",
@@ -323,3 +309,4 @@ impl Fonts {
         false
     }
 }
+

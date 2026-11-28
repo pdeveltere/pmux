@@ -65,8 +65,6 @@ They live in `~/.pmux/languages/<name>/`. The list is `languages/registry.toml`.
 
 ## Credits
 
-- Fonts: [Lilex](https://github.com/mishamyrt/Lilex) (OFL) and [IBM Plex Sans](https://github.com/IBM/plex)
-  (OFL); licenses in `assets/fonts/`.
 - File icons are generated from [Zed](https://github.com/zed-industries/zed)'s file icon set
   (`tools/zed_icons.py`).
 - Syntax highlighting: [tree-sitter](https://github.com/tree-sitter/tree-sitter) grammars and their
