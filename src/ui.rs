@@ -729,6 +729,16 @@ fn panes(app: &App, p: &mut Painter) {
             p.text(&s, R { x: b.x + app.px(7.0), ..b }, 11.0, TEXT, false);
         }
         grid(app, p, pane, pr.body, is_focus);
+        if let Some(f) = &pane.find {
+            let bar = R { h: app.px(crate::app::SEARCH_BAR_H).min(pr.body.h), ..pr.body };
+            let count = match f.count {
+                None => String::new(),
+                Some((_, 0)) => "No results".into(),
+                Some((i, n)) => format!("{i}/{n}"),
+            };
+            let none = matches!(f.count, Some((_, 0)));
+            search_bar(app, p, &f.query, f.case, is_focus, none, &count, bar);
+        }
     }
 }
 
@@ -773,6 +783,12 @@ fn grid(app: &App, p: &mut Painter, pane: &Pane, body: R, focus: bool) {
                     p.rect(R { x: body.x + start as f32 * cw, y, w: (c - start) as f32 * cw, h: ch }, col);
                 }
                 run = bg.map(|b| (c, b));
+            }
+        }
+        // Find (⌘F): every match on the row.
+        if let Some(f) = pane.find.as_ref().filter(|f| !f.query.is_empty()) {
+            for (a, n) in f.on_row(term, Line(l as i32 - off)) {
+                p.rect(R { x: body.x + a as f32 * cw, y, w: n as f32 * cw, h: ch }, MATCH);
             }
         }
         // Selection: one run per line over the selected cells.
@@ -929,7 +945,13 @@ fn editor(app: &App, p: &mut Painter, ed: &crate::editor::Editor, body: R, focus
     *p.cells = glyphs;
     let finding = ed.search.as_ref().is_some_and(|s| s.focused);
     if let (Some(bar), Some(s)) = (g.bar, &ed.search) {
-        search_bar(app, p, ed, s, bar, focus);
+        let count = match (s.query.is_empty(), s.matches.len()) {
+            (true, _) => String::new(),
+            (false, 0) => "No results".into(),
+            (false, n) => format!("{}/{n}", ed.match_index().map_or("?".into(), |i| i.to_string())),
+        };
+        let none = !s.query.is_empty() && s.matches.is_empty();
+        search_bar(app, p, &s.query, s.case, focus && s.focused, none, &count, bar);
     }
     // Bar cursor; hidden when the pane or the find bar has the keyboard (as in Zed).
     let cx = ed.x_of(ed.cur);
@@ -941,16 +963,15 @@ fn editor(app: &App, p: &mut Painter, ed: &crate::editor::Editor, body: R, focus
     }
 }
 
-/// The find bar over an editor: query field, match-case toggle, match count.
-fn search_bar(app: &App, p: &mut Painter, ed: &crate::editor::Editor, s: &crate::editor::Search, bar: R, focus: bool) {
+/// A find bar (over an editor or a terminal): query field, match-case toggle, match count.
+#[allow(clippy::too_many_arguments)]
+fn search_bar(app: &App, p: &mut Painter, query: &str, case: bool, active: bool, none: bool, count: &str, bar: R) {
     let line = app.hairline();
     p.rect(bar, SIDEBAR);
     p.rect(R { y: bar.y + bar.h - line, h: line, ..bar }, BORDER);
     let pad = app.px(8.0);
     let field =
         R { x: bar.x + pad, y: bar.y + app.px(6.0), w: app.px(320.0).min(bar.w * 0.6), h: bar.h - app.px(12.0) };
-    let active = focus && s.focused;
-    let none = !s.query.is_empty() && s.matches.is_empty();
     p.rect(field, BG);
     p.outline(
         field,
@@ -965,10 +986,10 @@ fn search_bar(app: &App, p: &mut Painter, ed: &crate::editor::Editor, s: &crate:
     );
     let tx = field.x + app.px(8.0);
     let tr = R { x: tx, w: field.w - app.px(16.0), ..field };
-    let w = if s.query.is_empty() {
+    let w = if query.is_empty() {
         p.text("Search…", tr, 13.0, FAINT, false).min(0.0)
     } else {
-        p.text(&s.query, tr, 13.0, TEXT, false)
+        p.text(query, tr, 13.0, TEXT, false)
     };
     if active {
         p.rect(
@@ -983,17 +1004,12 @@ fn search_bar(app: &App, p: &mut Painter, ed: &crate::editor::Editor, s: &crate:
     }
     // Match case: highlighted when on (⌥⌘C).
     let aa = R { x: field.x + field.w + app.px(6.0), w: app.px(26.0), ..field };
-    if s.case {
+    if case {
         p.rect(aa, SELECT);
     }
-    p.text_centered("Aa", aa, 12.0, if s.case { TEXT } else { MUTED });
-    let count = match (s.query.is_empty(), s.matches.len()) {
-        (true, _) => String::new(),
-        (false, 0) => "No results".into(),
-        (false, n) => format!("{}/{n}", ed.match_index().map_or("?".into(), |i| i.to_string())),
-    };
+    p.text_centered("Aa", aa, 12.0, if case { TEXT } else { MUTED });
     p.text(
-        &count,
+        count,
         R { x: aa.x + aa.w + app.px(10.0), w: (bar.x + bar.w - aa.x - aa.w - app.px(18.0)).max(0.0), ..field },
         12.0,
         MUTED,

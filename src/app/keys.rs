@@ -21,6 +21,9 @@ impl App {
         if let Some(id) = self.focused_search() {
             return self.search_paste(id, s);
         }
+        if let Some(id) = self.focused_term_find() {
+            return self.term_find_paste(id, s);
+        }
         let Some(id) = self.focused().filter(|_| self.focus == Focus::Panes) else { return };
         let bp = self.panes[&id].vt.mode().contains(TermMode::BRACKETED_PASTE);
         let s = s.replace("\r\n", "\r").replace('\n', "\r");
@@ -43,7 +46,9 @@ impl App {
         }
         // App shortcuts on Cmd (Super).
         if m.super_key() {
-            if self.prompt.is_none() && (self.editor_cmd_key(k, ch) || self.search_cmd_key(k)) {
+            if self.prompt.is_none()
+                && (self.editor_cmd_key(k, ch) || self.search_cmd_key(k) || self.term_find_cmd_key(ch))
+            {
                 return;
             }
             return self.cmd_key(k, ch);
@@ -75,6 +80,9 @@ impl App {
         }
         if self.panes[&id].search.is_some() {
             return self.search_tab_key(id, k);
+        }
+        if self.panes[&id].find.is_some() {
+            return self.term_find_key(id, k, ch);
         }
         let mode = self.panes[&id].vt.mode();
         let kitty = mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);

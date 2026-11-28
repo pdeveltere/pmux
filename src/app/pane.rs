@@ -53,6 +53,8 @@ pub struct Pane {
     pub editor: Option<Editor>,
     /// Set for a project search pane (⌘⇧F; then `vt` is an idle placeholder).
     pub search: Option<crate::search::ProjectSearch>,
+    /// A terminal's find bar (⌘F), when open.
+    pub find: Option<super::tfind::TermFind>,
     pub view: std::path::PathBuf,
     /// Set with `pmux title`.
     pub title: Option<String>,
@@ -287,6 +289,7 @@ impl Pane {
             link,
             editor,
             search: None,
+            find: None,
             view: view.to_path_buf(),
             title: None,
             osc_title: None,

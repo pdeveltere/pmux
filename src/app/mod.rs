@@ -23,9 +23,11 @@ mod pane;
 mod psearch;
 mod restore;
 mod sidebar;
+mod tfind;
 mod wait;
 
 pub use agents::{ago, AgentRow, Group, AGENTS_SHARE};
+pub use edit::SEARCH_BAR_H;
 pub use layout::*;
 pub use model::*;
 pub use pane::{Pane, State};
