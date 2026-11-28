@@ -209,7 +209,11 @@ impl App {
 
     /// ⌘⌫ in the explorer: trash the selected row (never the root).
     pub(super) fn trash_selected(&mut self) {
-        let Some(p) = self.explorer().and_then(|e| (e.sel > 0).then(|| e.entries.get(e.sel)).flatten()).map(|en| en.path.clone()) else { return };
+        let Some(p) =
+            self.explorer().and_then(|e| (e.sel > 0).then(|| e.entries.get(e.sel)).flatten()).map(|en| en.path.clone())
+        else {
+            return;
+        };
         self.trash_file(&p);
     }
 
