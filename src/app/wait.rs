@@ -42,8 +42,8 @@ impl App {
         let mut it = args.iter().skip(1);
         while let Some(a) = it.next() {
             match a.as_str() {
-                "--timeout" => match it.next().and_then(|t| t.parse::<f64>().ok()).filter(|t| *t >= 0.0) {
-                    Some(t) => timeout = Some(Duration::from_secs_f64(t)),
+                "--timeout" => match it.next().and_then(|t| crate::api::parse_secs(t)) {
+                    Some(t) => timeout = Some(t),
                     None => return send(&reply, Reply::err("--timeout takes seconds")),
                 },
                 "--match" => match it.next().map(|r| regex::Regex::new(r)) {
@@ -75,7 +75,14 @@ impl App {
         };
         let now = Instant::now();
         let fresh = self.panes.get(&pane).map(|p| p.last_input).filter(|t| now - *t < PICKUP);
-        self.waits.push(Wait { pane, until, deadline: timeout.map(|t| now + t), fresh, worked: false, reply });
+        self.waits.push(Wait {
+            pane,
+            until,
+            deadline: timeout.and_then(|t| now.checked_add(t)),
+            fresh,
+            worked: false,
+            reply,
+        });
         self.check_waits();
     }
 

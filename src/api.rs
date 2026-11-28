@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
 
 /// Printed by `pmux guide`: how an agent running in a pane should use pmux.
 pub const GUIDE: &str = "pmux guide (for agents)
@@ -145,6 +146,34 @@ fn connect() -> Option<UnixStream> {
     UnixStream::connect(p).or_else(|_| UnixStream::connect(hold_sock())).ok()
 }
 
+/// `pmux wait`'s `--timeout` value: seconds, fractions allowed. None for anything that isn't a
+/// non-negative number a `Duration` holds (`-1`, `nan`, `inf`, `1e30`).
+pub fn parse_secs(s: &str) -> Option<Duration> {
+    s.parse::<f64>().ok().and_then(|t| Duration::try_from_secs_f64(t).ok())
+}
+
+/// Where `pmux wait`'s `--timeout` seconds are in `args` (the last one, as the window reads them)
+/// and when they run out. The client keeps that deadline, so a wait that outlives a window
+/// relaunch still ends on time.
+fn wait_deadline(args: &[String]) -> Option<(usize, Instant)> {
+    let mut found = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--match" => i += 1,
+            "--timeout" => {
+                found = Some(i + 1);
+                i += 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let at = found?;
+    let t = parse_secs(args.get(at)?)?;
+    Some((at, Instant::now().checked_add(t)?))
+}
+
 /// `pmux <cmd>`: send one request to the running window and print the reply. Returns the exit code.
 pub fn client(mut args: Vec<String>) -> i32 {
     // `open` takes a path relative to the caller's cwd; the app has its own cwd.
@@ -156,10 +185,15 @@ pub fn client(mut args: Vec<String>) -> i32 {
         }
     }
     let wait = args.first().map(String::as_str) == Some("wait");
-    let req = Request { caller: std::env::var("PMUX_PANE").ok(), args };
-    let mut msg = crate::util::json_str(&req);
-    msg.push('\n');
+    let deadline = if wait { wait_deadline(&args) } else { None };
+    let mut req = Request { caller: std::env::var("PMUX_PANE").ok(), args };
     let reply = loop {
+        // Each window it goes to gets only the time that's left.
+        if let Some((at, end)) = deadline {
+            req.args[at] = format!("{:.3}", end.saturating_duration_since(Instant::now()).as_secs_f64());
+        }
+        let mut msg = crate::util::json_str(&req);
+        msg.push('\n');
         let Some(mut s) = connect() else {
             eprintln!("pmux: no pmux window open (open one with `pmux`)");
             return 1;
@@ -173,7 +207,11 @@ pub fn client(mut args: Vec<String>) -> i32 {
         // The window closed (or is being relaunched) during a `wait`: wait for the next one.
         let gone = |r: &Reply| !r.ok && (r.out == "pmux closed" || r.out.contains("needs the pmux window open"));
         if wait && r.as_ref().map_or(true, gone) {
-            std::thread::sleep(std::time::Duration::from_secs(1));
+            let left = deadline.map(|(_, end)| end.saturating_duration_since(Instant::now()));
+            if left == Some(Duration::ZERO) {
+                break Ok(Reply::err("timed out"));
+            }
+            std::thread::sleep(left.map_or(Duration::from_secs(1), |l| l.min(Duration::from_secs(1))));
             continue;
         }
         break r;
@@ -199,8 +237,31 @@ pub fn client(mut args: Vec<String>) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::ensure_private_dir;
+    use super::{ensure_private_dir, parse_secs, wait_deadline};
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn timeout_seconds_never_panic() {
+        assert_eq!(parse_secs("1.5"), Some(Duration::from_millis(1500)));
+        assert_eq!(parse_secs("0"), Some(Duration::ZERO));
+        for bad in ["-1", "nan", "inf", "1e30", "x", ""] {
+            assert_eq!(parse_secs(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn wait_deadline_finds_the_last_timeout() {
+        let args = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(wait_deadline(&args("wait %2")).is_none());
+        // `--timeout` as --match's pattern is a pattern, not a flag.
+        assert!(wait_deadline(&args("wait %2 --match --timeout")).is_none());
+        let (at, end) = wait_deadline(&args("wait %2 --timeout 99 idle --timeout 5")).unwrap();
+        assert_eq!(at, 6);
+        assert!(end <= Instant::now() + Duration::from_secs(5));
+        // Huge (maybe past what an Instant holds): no panic.
+        let _ = wait_deadline(&args("wait %2 --timeout 1e18"));
+    }
 
     #[test]
     fn sock_dir_is_made_private_and_links_are_refused() {
