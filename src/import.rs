@@ -175,7 +175,7 @@ pub fn main(args: &[String]) -> i32 {
             }
             0
         }
-        Ok(p) => crate::api::client(vec!["import".into(), serde_json::to_string(&p).unwrap()]),
+        Ok(p) => crate::api::client(vec!["import".into(), crate::util::json_str(&p)]),
         Err(e) => {
             eprintln!("pmux: {e}");
             1

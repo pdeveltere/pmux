@@ -23,6 +23,18 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// `v` as JSON, for pmux's own types and `serde_json::Value`. Those serialize except for a
+/// `PathBuf` that isn't UTF-8, which macOS file systems (APFS, HFS+) don't allow; elsewhere such
+/// a path panics here, as it would need the wire format to carry raw bytes.
+pub fn json<T: serde::Serialize + ?Sized>(v: &T) -> Vec<u8> {
+    serde_json::to_vec(v).expect("pmux types serialize to JSON")
+}
+
+/// [`json`] as a `String`.
+pub fn json_str<T: serde::Serialize + ?Sized>(v: &T) -> String {
+    serde_json::to_string(v).expect("pmux types serialize to JSON")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

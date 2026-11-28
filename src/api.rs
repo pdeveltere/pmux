@@ -114,7 +114,7 @@ fn serve(s: &UnixStream, on: impl Fn(Request, std::sync::mpsc::Sender<Reply>) ->
         Err(e) => Reply::err(format!("bad request: {e}")),
     };
     let mut w = s;
-    let _ = w.write_all(serde_json::to_string(&reply).unwrap().as_bytes());
+    let _ = w.write_all(crate::util::json_str(&reply).as_bytes());
 }
 
 fn connect() -> Option<UnixStream> {
@@ -135,7 +135,7 @@ pub fn client(mut args: Vec<String>) -> i32 {
     }
     let wait = args.first().map(String::as_str) == Some("wait");
     let req = Request { caller: std::env::var("PMUX_PANE").ok(), args };
-    let mut msg = serde_json::to_string(&req).unwrap();
+    let mut msg = crate::util::json_str(&req);
     msg.push('\n');
     let reply = loop {
         let Some(mut s) = connect() else {

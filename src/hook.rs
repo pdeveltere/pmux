@@ -102,7 +102,7 @@ pub fn integration(args: &[String]) -> i32 {
         println!("no pmux hook in {}", path.display());
         return 0;
     };
-    let mut out = serde_json::to_string_pretty(&settings).unwrap();
+    let mut out = serde_json::to_string_pretty(&settings).expect("a JSON value serializes");
     out.push('\n');
     if let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, out)) {
         eprintln!("pmux: {}: {e}", path.display());
@@ -137,7 +137,7 @@ pub fn run(args: &[String]) -> i32 {
     let Ok(mut s) = std::os::unix::net::UnixStream::connect(crate::api::hold_sock()) else { return 0 };
     let req =
         crate::api::Request { caller: Some(pane), args: args.iter().map(std::string::ToString::to_string).collect() };
-    let mut msg = serde_json::to_string(&req).unwrap();
+    let mut msg = crate::util::json_str(&req);
     msg.push('\n');
     let _ = s.write_all(msg.as_bytes());
     let _ = s.read_to_string(&mut String::new());
