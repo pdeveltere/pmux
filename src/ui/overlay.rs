@@ -159,6 +159,9 @@ pub(super) fn status(app: &App, p: &mut Painter) {
             Focus::Panes if app.focused().and_then(|id| app.panes.get(&id)).is_some_and(|p| p.search.is_some()) => {
                 "Enter search / open · ↑↓ select · ⌥⌘C case · ⌥⌘W word · ⌥⌘X regex · ⌘W close"
             }
+            Focus::Panes if app.focused_settings().is_some() => {
+                "type to search · ↑↓ select · Enter switch · Tab next section · ⌘W close"
+            }
             Focus::Panes if editing => "⌘F find · ⌘S save · ⌘Z undo · ⌘⇧Z redo · ⌘X/C line or selection · ⌘[ ] indent · ⌘W close · ⌘T terminal tab",
             Focus::Files => "Enter open · ←→ fold · right-click for actions · Esc back · ⌘⇧E hide",
             Focus::Sidebar => "Enter open · right-click for actions · a add project · w worktree · W workspace · x delete",

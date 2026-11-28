@@ -2,7 +2,7 @@
 //!
 //! `App` is one struct; its behaviour is split by concern across the submodules, each adding an
 //! `impl App` block: `layout` (geometry), `pane` (terminals), `sidebar`, `agents` (agents panel), `explorer` (file panel),
-//! `edit` (editor panes), `find` (go to file), `psearch` (find in project), `navigate` (tabs/focus), `merged` (merged worktrees delete themselves), `keys`, `mouse`, `menu`, `commands` (socket API).
+//! `edit` (editor panes), `find` (go to file), `psearch` (find in project), `settings_ui` (the settings tab), `navigate` (tabs/focus), `merged` (merged worktrees delete themselves), `keys`, `mouse`, `menu`, `commands` (socket API).
 mod adopt;
 mod agents;
 mod attention;
@@ -22,6 +22,7 @@ mod navigate;
 mod pane;
 mod psearch;
 mod restore;
+mod settings_ui;
 mod sidebar;
 mod tfind;
 mod wait;
@@ -31,6 +32,7 @@ pub use edit::SEARCH_BAR_H;
 pub use layout::*;
 pub use model::*;
 pub use pane::{Pane, State};
+pub use settings_ui::{Item as SettingsItem, SettingsTab};
 
 use crate::api::Reply;
 use crate::files::Explorer;
@@ -188,6 +190,8 @@ pub struct App {
     /// Files opened in editors, most recent first.
     recent_files: Vec<PathBuf>,
     pub settings: crate::settings::Settings,
+    /// Why `settings.toml` can't be used, while it can't (then `settings` are the last good ones).
+    pub settings_error: Option<String>,
     /// The window has keyboard focus (you're looking at pmux).
     pub window_focused: bool,
     /// Bring the window to the front (a notification was clicked).
@@ -309,6 +313,7 @@ impl App {
             finder: None,
             recent_files: Vec::new(),
             settings: Default::default(),
+            settings_error: None,
             window_focused: true,
             raise: false,
             attention: Default::default(),
@@ -427,7 +432,7 @@ impl App {
                 self.highlight(id); // edits that came in meanwhile
             }
             Ev::Searched(id, gen, q, f) => self.search_done(id, gen, q, f),
-            Ev::OpenSettings => self.open_file(&crate::settings::ensure()),
+            Ev::OpenSettings => self.open_settings(),
             Ev::ShowPane(id) => {
                 self.show_pane(id);
                 self.raise = true;
@@ -663,11 +668,13 @@ impl App {
         match crate::settings::load() {
             Ok(s) => {
                 self.settings = s;
+                self.settings_error = None;
                 self.dirty = true;
                 true
             }
             Err(e) => {
-                self.say(e);
+                self.say(e.clone());
+                self.settings_error = Some(e);
                 false
             }
         }

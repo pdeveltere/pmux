@@ -21,6 +21,9 @@ impl App {
         if let Some(id) = self.focused_search() {
             return self.search_paste(id, s);
         }
+        if let Some(id) = self.focused_settings() {
+            return self.settings_paste(id, s);
+        }
         if let Some(id) = self.focused_term_find() {
             return self.term_find_paste(id, s);
         }
@@ -54,7 +57,10 @@ impl App {
         }
         if m.super_key() {
             if self.prompt.is_none()
-                && (self.editor_cmd_key(k, ch) || self.search_cmd_key(k) || self.term_find_cmd_key(ch))
+                && (self.editor_cmd_key(k, ch)
+                    || self.search_cmd_key(k)
+                    || self.settings_cmd_key(k)
+                    || self.term_find_cmd_key(ch))
             {
                 return;
             }
@@ -88,6 +94,9 @@ impl App {
         if self.panes[&id].search.is_some() {
             return self.search_tab_key(id, k);
         }
+        if self.panes[&id].settings.is_some() {
+            return self.settings_tab_key(id, k);
+        }
         if self.panes[&id].find.is_some() {
             return self.term_find_key(id, k, ch);
         }
@@ -108,6 +117,7 @@ impl App {
                 }
             }
             (_, Some('p')) => self.open_finder(),
+            (_, Some(',')) => self.open_settings(),
             (_, Some('f')) if self.mods.shift_key() => self.open_project_search(),
             (_, Some('v')) => {
                 if let Some(s) = platform::clipboard_get() {

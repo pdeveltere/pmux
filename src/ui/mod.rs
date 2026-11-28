@@ -3,6 +3,7 @@
 //! draws in its own submodule.
 mod overlay;
 mod panes;
+mod settings;
 mod sidebar;
 
 use crate::app::{
@@ -225,6 +226,14 @@ impl Painter<'_> {
         let Some(g) = self.fonts.icon(icon, pt) else { return };
         let b = r.center(g.uv[2], g.uv[3]);
         self.out.push(Inst { rect: [b.x, b.y, b.w, b.h], uv: g.uv, color, misc: [MASK, 0.0, 0.0, 0.0] });
+    }
+
+    /// A rect with rounded corners.
+    fn round_rect(&mut self, r: R, radius: f32, color: C) {
+        if r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        self.out.push(Inst { rect: [r.x, r.y, r.w, r.h], uv: [0.0; 4], color, misc: [RECT, radius, 0.0, 0.0] });
     }
 
     fn dot(&mut self, cx: f32, cy: f32, d: f32, color: C) {

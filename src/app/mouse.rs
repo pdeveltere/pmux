@@ -223,6 +223,12 @@ impl App {
             }
             return;
         }
+        if self.panes[&pr.id].settings.is_some() {
+            if b == MouseButton::Left {
+                self.settings_press(pr.id, x, y);
+            }
+            return;
+        }
         if !pr.body.contains(x, y) {
             return;
         }
@@ -284,7 +290,7 @@ impl App {
     /// The focused terminal's selected text, if any.
     pub(super) fn term_selection_text(&self) -> Option<String> {
         let p = self.panes.get(&self.focused()?)?;
-        if p.editor.is_some() || p.search.is_some() {
+        if p.editor.is_some() || p.search.is_some() || p.settings.is_some() {
             return None;
         }
         p.vt.term.selection_to_string().filter(|s| !s.is_empty())
@@ -375,6 +381,9 @@ impl App {
         }
         if self.panes[&pr.id].search.is_some() {
             return self.search_wheel(pr.id, n);
+        }
+        if self.panes[&pr.id].settings.is_some() {
+            return self.settings_wheel(pr.id, n);
         }
         let mode = self.panes[&pr.id].vt.mode();
         if mode.intersects(TermMode::MOUSE_MODE) {

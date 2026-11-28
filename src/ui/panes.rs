@@ -1,4 +1,4 @@
-//! The pane area: tab strip, terminal grids, editors, project search.
+//! The pane area: tab strip, terminal grids, editors, project search. The settings tab is in `settings`.
 use super::*;
 
 /// Shell titles are usually `user@host:~/dir`: the dir is the useful part.
@@ -93,6 +93,10 @@ pub(super) fn panes(app: &App, p: &mut Painter) {
         }
         if let Some(s) = &pane.search {
             project_search(app, p, s, pr.body, is_focus);
+            continue;
+        }
+        if let Some(t) = &pane.settings {
+            super::settings::settings(app, p, t, pr.body, is_focus);
             continue;
         }
         // Scrolled back: small badge in the top-right corner.

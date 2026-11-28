@@ -53,6 +53,8 @@ pub struct Pane {
     pub editor: Option<Editor>,
     /// Set for a project search pane (⌘⇧F; then `vt` is an idle placeholder).
     pub search: Option<crate::search::ProjectSearch>,
+    /// Set for the settings tab (⌘,; then `vt` is an idle placeholder).
+    pub settings: Option<super::settings_ui::SettingsTab>,
     /// A terminal's find bar (⌘F), when open.
     pub find: Option<super::tfind::TermFind>,
     pub view: std::path::PathBuf,
@@ -132,6 +134,9 @@ impl Pane {
         if let Some(s) = &self.search {
             return s.title();
         }
+        if self.settings.is_some() {
+            return "Settings".into();
+        }
         self.title
             .clone()
             .or_else(|| self.osc_title.clone())
@@ -146,6 +151,9 @@ impl Pane {
         }
         if self.search.is_some() {
             return "search";
+        }
+        if self.settings.is_some() {
+            return "settings";
         }
         self.agent.unwrap_or("shell")
     }
@@ -289,6 +297,7 @@ impl Pane {
             link,
             editor,
             search: None,
+            settings: None,
             find: None,
             view: view.to_path_buf(),
             title: None,
@@ -341,7 +350,7 @@ impl App {
             }
             return self.on_exit(id);
         }
-        if p.search.is_some() {
+        if p.search.is_some() || p.settings.is_some() {
             return self.on_exit(id);
         }
         if let Some(l) = &p.link {
