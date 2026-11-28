@@ -107,21 +107,21 @@ fn to_c(c: Rgb) -> C {
     rgb(c.r, c.g, c.b)
 }
 
-fn state_color(s: Option<State>) -> C {
+fn state_color(s: State) -> C {
     match s {
-        Some(State::Working) => rgb(0xf5, 0xa5, 0x24),
-        Some(State::Waiting | State::Error) => rgb(0xef, 0x5b, 0x5b),
-        Some(State::Idle | State::Done) => rgb(0x4c, 0xc2, 0x6a),
-        None => FAINT,
+        State::Working => rgb(0xf5, 0xa5, 0x24),
+        State::Waiting | State::Error => rgb(0xef, 0x5b, 0x5b),
+        State::Done => rgb(0x4c, 0xc2, 0x6a),
+        State::Idle => MUTED,
     }
 }
 
 fn group_color(g: Group) -> C {
     match g {
-        Group::NeedsYou => state_color(Some(State::Waiting)),
-        Group::Done => state_color(Some(State::Done)),
-        Group::Working => state_color(Some(State::Working)),
-        Group::Idle => MUTED,
+        Group::NeedsYou => state_color(State::Waiting),
+        Group::Done => state_color(State::Done),
+        Group::Working => state_color(State::Working),
+        Group::Idle => state_color(State::Idle),
     }
 }
 
@@ -239,6 +239,25 @@ impl Painter<'_> {
     fn dot(&mut self, cx: f32, cy: f32, d: f32, color: C) {
         let (x, y) = ((cx - d / 2.0).round(), (cy - d / 2.0).round());
         self.out.push(Inst { rect: [x, y, d, d], uv: [0.0; 4], color, misc: [RECT, d / 2.0, 0.0, 0.0] });
+    }
+
+    /// A pane's state, `d` across, centred on (cx, cy). The shape tells states apart without their
+    /// color: a dot, a ring when idle (cut out of `bg`), a square on error, so it doesn't read as
+    /// waiting.
+    fn state_mark(&mut self, cx: f32, cy: f32, d: f32, s: State, bg: C) {
+        let color = state_color(s);
+        match s {
+            State::Error => {
+                let w = (d * 0.9).round();
+                let (x, y) = ((cx - w / 2.0).round(), (cy - w / 2.0).round());
+                self.round_rect(R { x, y, w, h: w }, (w * 0.2).round(), color);
+            }
+            State::Idle => {
+                self.dot(cx, cy, d, color);
+                self.dot(cx, cy, d - 2.0 * (d / 4.5).round().max(1.0), bg);
+            }
+            _ => self.dot(cx, cy, d, color),
+        }
     }
 
     /// A 1px outline inside `r`.

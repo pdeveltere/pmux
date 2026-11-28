@@ -88,7 +88,7 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
         let st = panes.iter().filter_map(|id| app.panes[id].state()).filter(|s| *s != State::Idle).max();
         let dots_w = if st.is_some() { dd + gap } else { 0.0 };
         if let Some(st) = st {
-            p.dot(t.right - dd / 2.0, r.y + r.h / 2.0, dd, state_color(Some(st)));
+            p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, SIDEBAR);
         }
         let mut label_end = t.right - dots_w - app.px(4.0);
         // Behind upstream: red ↓N, left of the dots.
@@ -185,12 +185,9 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
                 if let Some(c) = bg {
                     p.rect(r, c);
                 }
-                // Status on the right: a ring when idle, else a dot in the group's color.
-                let (cx, cy) = (t.right - dd / 2.0, r.y + r.h / 2.0);
-                p.dot(cx, cy, dd, group_color(g));
-                if g == Group::Idle {
-                    p.dot(cx, cy, dd - 2.0 * app.px(1.5), bg.unwrap_or(SIDEBAR));
-                }
+                // State on the right. A done agent you're still looking at is Done, though idle.
+                let st = if g == Group::Done { State::Done } else { pn.state().unwrap_or(State::Idle) };
+                p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(SIDEBAR));
                 let mut end = t.right - dd - app.px(8.0);
                 end = p.text_right(&ago(pn.since()), end, r, 11.0, FAINT, false) - app.px(8.0);
                 // "location · title": location is the project, or the branch of a linked worktree.

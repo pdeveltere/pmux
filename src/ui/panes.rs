@@ -41,6 +41,15 @@ pub(super) fn tabs(app: &App, p: &mut Painter) {
             x += agent_icon(app, p, pn, x, r);
         }
         let mut right = if hover || shown { close.x - app.px(4.0) } else { r.x + r.w - app.px(10.0) };
+        // The most urgent state of the tab's panes, just left of the × (where it stays when the × is
+        // hidden). Idle panes, like plain shells, show none, as in the workspaces tree.
+        if let Some(st) = t.panes.iter().filter_map(|id| app.panes.get(id)?.state()).filter(|s| *s != State::Idle).max()
+        {
+            let d = app.px(7.0);
+            let cx = close.x - app.px(4.0) - d / 2.0;
+            p.state_mark(cx, r.y + r.h / 2.0, d, st, if shown { BG } else { BAND });
+            right = cx - d / 2.0 - app.px(6.0);
+        }
         // Split tab: pane count at the right end.
         if t.panes.len() > 1 {
             let n = t.panes.len().to_string();
