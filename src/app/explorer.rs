@@ -202,7 +202,7 @@ impl App {
         items.push(item(platform::REVEAL_LABEL, Action::Reveal(path.clone())));
         if i > 0 {
             items.push(sep());
-            items.push(item("Move to Trash  ⌘⌫", Action::Trash(path)));
+            items.push(item("Trash  ⌘⌫", Action::Trash(path)));
         }
         self.show_menu(items, x, y);
     }
