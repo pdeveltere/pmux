@@ -85,6 +85,10 @@ pub enum Ev {
     Highlighted(u32, u64, Vec<Vec<crate::syntax::Span>>),
     /// A project search of pane `.0` (generation `.1`) for this query finished.
     Searched(u32, u64, crate::search::Query, crate::search::Found),
+    /// The installed languages changed on disk.
+    Languages,
+    /// `languages::install` of this language finished: the names installed, or why not.
+    LanguageInstalled(&'static str, Result<Vec<String>, String>),
     /// pmux → Settings… in the menu bar.
     OpenSettings,
     /// A notification about this pane was clicked: show it.
@@ -221,6 +225,12 @@ pub struct App {
     files_watcher: watch::Watcher,
     /// Files open in editors, so an edit by another program (an agent) shows.
     disk_watcher: watch::Watcher,
+    /// `~/.pmux/languages`, so languages installed from the command line apply to open editors.
+    languages_watcher: watch::Watcher,
+    /// Languages being installed from an editor's offer.
+    pub lang_installing: HashSet<&'static str>,
+    /// Languages whose offer was dismissed ("Not now"), for this session.
+    pub lang_declined: HashSet<&'static str>,
     /// One `git status` at a time; `status_again` re-runs it when changes arrived meanwhile.
     status_busy: bool,
     status_again: bool,
@@ -325,6 +335,9 @@ impl App {
             watcher: watch::Watcher::new(tx.clone(), Ev::Git),
             files_watcher: watch::Watcher::new(tx.clone(), |_| Ev::Fs),
             disk_watcher: watch::Watcher::new(tx.clone(), Ev::Disk),
+            languages_watcher: watch::Watcher::new(tx.clone(), |_| Ev::Languages),
+            lang_installing: HashSet::new(),
+            lang_declined: HashSet::new(),
             tx,
             behind: HashMap::new(),
             files: HashMap::new(),
@@ -340,6 +353,9 @@ impl App {
         };
         app.rewatch();
         app.reload_settings();
+        let langs = crate::languages::dir();
+        let _ = std::fs::create_dir_all(&langs);
+        app.languages_watcher.set(vec![langs]);
         app
     }
 
@@ -432,6 +448,8 @@ impl App {
                 self.highlight(id); // edits that came in meanwhile
             }
             Ev::Searched(id, gen, q, f) => self.search_done(id, gen, q, f),
+            Ev::Languages => self.languages_changed(),
+            Ev::LanguageInstalled(name, r) => self.language_installed(name, r),
             Ev::OpenSettings => self.open_settings(),
             Ev::ShowPane(id) => {
                 self.show_pane(id);

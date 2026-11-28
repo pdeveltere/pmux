@@ -12,6 +12,7 @@ mod hook;
 mod icons;
 mod import;
 mod input;
+mod languages;
 #[cfg(target_os = "macos")]
 mod macmenu;
 #[cfg(target_os = "macos")]
@@ -59,6 +60,7 @@ usage:
   pmux guide                how agents should use pmux
   pmux import herdr [--run] open Herdr's live terminals here (claude sessions resumed)
   pmux integration install claude   let Claude report its session (for resume after restarts)
+  pmux language ls|install|rm|add   syntax highlighting languages (see pmux language)
 
 Terminals keep running when the window closes. With no window open, the terminal
 commands (ls, read, send, status, title, new) still work.
@@ -265,6 +267,7 @@ fn main() {
         Some("hook") => std::process::exit(hook::run(&args[1..])),
         // Debugging agent manifests: `pmux detect claude [title] < screen.txt`
         Some("detect") => std::process::exit(detect::cli(&args[1..])),
+        Some("language" | "languages") => std::process::exit(languages::cli(&args[1..])),
         Some("integration") => std::process::exit(hook::integration(&args[1..])),
         Some(_) => std::process::exit(api::client(args)),
     }
