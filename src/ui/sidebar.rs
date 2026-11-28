@@ -1,0 +1,263 @@
+//! Sidebar panels: workspaces/projects/worktrees, agents, and the file explorer.
+use super::*;
+
+/// Sidebar: workspaces → projects → worktrees, drawn like the explorer (Zed's project panel).
+pub(super) fn sidebar(app: &App, p: &mut Painter) {
+    panel(app, p, app.sidebar_rect(), true);
+    panel_header(app, p, app.sidebar_header(), "Workspaces", app.focus == Focus::Sidebar);
+    // + opens a new workspace at ~.
+    let plus = app.sidebar_plus();
+    if plus.h > 0.0 {
+        if app.plus_hover {
+            p.rect(plus, BAND_HOVER);
+        }
+        p.text_centered("+", plus, 15.0, if app.plus_hover { TEXT } else { MUTED });
+    }
+    let rows = app.rows();
+    let tree = app.sidebar_tree(rows.len());
+    let levels: Vec<usize> = rows.iter().map(|r| r.level()).collect();
+    let sel = app.sel.min(rows.len().saturating_sub(1));
+    let current_row = rows.iter().position(|r| app.row_view(*r).is_some() && app.row_view(*r) == app.current);
+    let selected = |i: usize| app.focus == Focus::Sidebar && i == sel;
+    let bg = |i: usize| row_bg(selected(i), Some(i) == current_row, app.hover == Some(i));
+    let active = |start: usize| current_row.is_some_and(|c| c > start && c < subtree_end(&rows, start));
+
+    draw_tree(app, p, tree, &levels, bg, active, |p, i, t| {
+        let current = Some(i) == current_row;
+        let mut behind_of: Option<&std::path::Path> = None;
+        let (label, icon, fg, bold, panes): (String, &'static Icon, C, bool, Vec<u32>) = match rows[i] {
+            Row::Ws(wi) => {
+                let ws = &app.workspaces[wi];
+                let folded = app.folded.contains(&ws_key(&ws.name));
+                // Its own folder's panes; folded, its projects' roll up into it too.
+                let panes = if folded {
+                    app.panes.values().filter(|pn| app.names(&pn.view).0 == ws.name).map(|pn| pn.id).collect()
+                } else {
+                    app.panes_in(&ws.path)
+                };
+                let open = !folded && !ws.projects.is_empty();
+                (ws.name.clone(), folder(open), TEXT, true, panes)
+            }
+            Row::Proj(wi, pi) => {
+                let pr = &app.workspaces[wi].projects[pi];
+                let folded = app.folded.contains(&proj_key(&pr.path));
+                let main_listed = pr.listed().any(|(_, w)| w.main);
+                let panes: Vec<u32> = if folded {
+                    pr.view_paths().iter().flat_map(|v| app.panes_in(v)).collect()
+                } else if main_listed {
+                    vec![]
+                } else {
+                    app.panes_in(&pr.path)
+                };
+                if !main_listed {
+                    behind_of = Some(&pr.path);
+                }
+                (pr.name.clone(), folder(pr.has_linked() && !folded), TEXT, false, panes)
+            }
+            Row::Wt(wi, pi, ti) => {
+                let w = &app.workspaces[wi].projects[pi].worktrees.as_ref().expect("row has worktrees")[ti];
+                let panes = app.panes_in(&w.path);
+                behind_of = Some(&w.path);
+                let dim = panes.is_empty() || app.removing.contains(&w.path);
+                (w.branch.clone(), &icons::BRANCH, if dim { MUTED } else { TEXT }, false, panes)
+            }
+            // The name of a new project / worktree being typed: an edit field over the row, like a
+            // new folder in Zed's project panel.
+            Row::New(..) => {
+                let pr = app.prompt.as_ref().expect("a new row has its prompt");
+                let icon = if matches!(pr.kind, PromptKind::NewWorktree(_)) { &icons::BRANCH } else { &icons::FOLDER };
+                p.rect(t.bg, ACCENT);
+                p.rect(t.bg.inset(app.hairline()), SIDEBAR);
+                let cx = (t.text_x + p.measure(&pr.input, 13.0, false) + app.px(1.0)).min(t.right - app.px(2.0));
+                p.rect(R { x: cx, y: t.bg.y + app.px(4.0), w: app.px(1.5), h: t.bg.h - app.px(8.0) }, TEXT);
+                return RowLook {
+                    icon,
+                    icon_color: MUTED,
+                    label: pr.input.clone(),
+                    label_color: TEXT,
+                    bold: false,
+                    label_end: t.right - app.px(4.0),
+                };
+            }
+        };
+        let r = t.bg;
+        // One state dot on the right: the most urgent of the row's panes.
+        let (dd, gap) = (app.px(7.0), app.px(5.0));
+        // Stateless panes (plain shells) get no dot.
+        let st = panes.iter().filter_map(|id| app.panes[id].state()).max();
+        let dots_w = if st.is_some() { dd + gap } else { 0.0 };
+        if let Some(st) = st {
+            p.dot(t.right - dd / 2.0, r.y + r.h / 2.0, dd, state_color(Some(st)));
+        }
+        let mut label_end = t.right - dots_w - app.px(4.0);
+        // Behind upstream: red ↓N, left of the dots.
+        if let Some(n) = behind_of.and_then(|v| app.behind.get(v)) {
+            label_end = p.text_right(&format!("\u{2193}{n}"), label_end, r, 11.5, BEHIND, false) - app.px(6.0);
+        }
+        // Being deleted in the background; it leaves the tree once git is done.
+        if behind_of.is_some_and(|v| app.removing.contains(v)) {
+            label_end = p.text_right("deleting\u{2026}", label_end, r, 11.5, MUTED, false) - app.px(6.0);
+        // Merged but not deleted yet (an agent is busy in it, or it has uncommitted files).
+        } else if behind_of.is_some_and(|v| app.merged.contains_key(v)) {
+            label_end = p.text_right("merged", label_end, r, 11.5, MUTED, false) - app.px(6.0);
+        }
+        RowLook {
+            icon,
+            icon_color: if current { ACCENT } else { MUTED },
+            label,
+            label_color: if current { ACCENT } else { fg },
+            bold: bold || current,
+            label_end,
+        }
+    });
+
+    // Reorder drag: the dragged row stays highlighted; a line marks where it lands.
+    if let Some(d) = app.drag.as_ref().filter(|d| d.active) {
+        if let Some(i) = rows.iter().position(|r| *r == d.row).filter(|i| tree.visible().contains(i)) {
+            p.rect(tree.row(d.row.level(), i).bg, DRAG_TINT);
+        }
+        if let Some((_, b, lv)) = d.target {
+            let th = app.px(2.0);
+            let y = (tree.y(b) - th / 2.0).clamp(tree.area.y, tree.area.y + tree.area.h - th);
+            let t = tree.row(lv, b);
+            p.rect(R { x: t.icon.x, y, w: t.bg.x + t.bg.w - t.icon.x, h: th }, ACCENT);
+        }
+    }
+    agents(app, p);
+}
+
+/// A pane title worth showing next to its location: set by `pmux title`, or the program's own
+/// (minus leading spinner/glyphs), unless it's just a path, `user@host`, or the agent's name.
+fn agent_title(pn: &Pane) -> Option<String> {
+    if let Some(t) = &pn.title {
+        return Some(t.clone());
+    }
+    let t = pn.osc_title.as_deref()?.trim_start_matches(|c: char| !c.is_alphanumeric()).trim();
+    let telling =
+        !t.is_empty() && !t.starts_with(['~', '/']) && !t.contains('@') && Some(t.to_lowercase().as_str()) != pn.agent;
+    telling.then(|| t.to_string())
+}
+
+/// Agents panel, under the workspace tree: Needs you / Done / Working / Idle sections.
+pub(super) fn agents(app: &App, p: &mut Painter) {
+    let area = app.agents_rect();
+    if area.h <= 0.0 {
+        return;
+    }
+    let line = app.hairline();
+    p.rect(R { h: line, ..area }, BORDER);
+    let rows = app.agent_rows();
+    let header = app.agents_header();
+    panel_header(app, p, R { y: header.y + line, h: header.h - line, ..header }, "Agents", false);
+    let tree = app.agents_tree(rows.len());
+    if rows.is_empty() {
+        let r = R { y: tree.area.y, h: tree.row_h(), ..tree.area };
+        p.text("No agents running", R { x: r.x + app.px(12.0), w: r.w - app.px(24.0), ..r }, 12.0, FAINT, false);
+        return;
+    }
+    let focused = app.focused();
+    let dd = app.px(7.0);
+    for i in tree.visible() {
+        let t = tree.row(0, i);
+        let r = t.bg;
+        let left = r.x + app.px(12.0);
+        match rows[i] {
+            AgentRow::Gap => {}
+            AgentRow::Header(g, n) => {
+                let hover = app.agents_hover == Some(i);
+                let w = p.text(g.label(), R { x: left, w: t.right - left, ..r }, 11.5, group_color(g), true);
+                let folded = app.agent_group_folded(g);
+                let c = if hover { TEXT } else { FAINT };
+                p.text(
+                    &if folded { format!("{n} hidden") } else { n.to_string() },
+                    R { x: left + w + app.px(6.0), w: app.px(80.0), ..r },
+                    11.5,
+                    c,
+                    false,
+                );
+            }
+            AgentRow::Agent(id) => {
+                let Some(pn) = app.panes.get(&id) else { continue };
+                let g = app.agent_group(id).unwrap_or(Group::Idle);
+                let is_focus = focused == Some(id);
+                let bg = row_bg(false, is_focus, app.agents_hover == Some(i));
+                if let Some(c) = bg {
+                    p.rect(r, c);
+                }
+                // Status on the right: a ring when idle, else a dot in the group's color.
+                let (cx, cy) = (t.right - dd / 2.0, r.y + r.h / 2.0);
+                p.dot(cx, cy, dd, group_color(g));
+                if g == Group::Idle {
+                    p.dot(cx, cy, dd - 2.0 * app.px(1.5), bg.unwrap_or(SIDEBAR));
+                }
+                let mut end = t.right - dd - app.px(8.0);
+                end = p.text_right(&ago(pn.since()), end, r, 11.0, FAINT, false) - app.px(8.0);
+                // "location · title": location is the project, or the branch of a linked worktree.
+                let (_, proj, wt) = app.names(&pn.view);
+                let place = if is_default_branch(&wt) || wt == proj { proj } else { wt };
+                let dim = g == Group::Idle && !is_focus;
+                let left = left + agent_icon(app, p, pn, left, r);
+                let w = p.text(
+                    &place,
+                    R { x: left, w: (end - left).max(0.0), ..r },
+                    13.0,
+                    if dim { MUTED } else { TEXT },
+                    false,
+                );
+                let rest = agent_title(pn).unwrap_or_else(|| pn.kind().to_string());
+                let x = left + w + app.px(5.0);
+                if end > x {
+                    p.text(&format!("· {rest}"), R { x, w: end - x, ..r }, 13.0, FAINT, false);
+                }
+            }
+        }
+    }
+}
+
+fn folder(open: bool) -> &'static Icon {
+    if open {
+        &icons::FOLDER_OPEN
+    } else {
+        &icons::FOLDER
+    }
+}
+
+/// File explorer on the right: the same tree as the sidebar, with file-type icons and git status colors.
+pub(super) fn files(app: &App, p: &mut Painter) {
+    let fr = app.files_rect();
+    let Some(e) = app.explorer().filter(|_| fr.w > 0.0) else { return };
+    panel(app, p, fr, false);
+    panel_header(app, p, app.files_header(), "Files", app.focus == Focus::Files);
+    let levels: Vec<usize> = e.entries.iter().map(|en| en.depth).collect();
+    let focused = app.focus == Focus::Files;
+    let bg = |i: usize| row_bg(i == e.sel && focused, i == e.sel, app.files_hover == Some(i));
+    let active_parent = e.parent(e.sel);
+    draw_tree(
+        app,
+        p,
+        app.files_tree(),
+        &levels,
+        bg,
+        |start| active_parent == Some(start),
+        |p, i, t| {
+            let en = &e.entries[i];
+            let git = e.git(&en.path);
+            let label_color = git.map_or(TEXT, git_color);
+            // Symlinks: Zed's arrow at indicator size on the right, in the label's color.
+            let mut label_end = t.right;
+            if en.link.is_some() {
+                let r = app.files_link_icon(t);
+                p.icon_pt(&icons::ARROW_UP_RIGHT, r, label_color, crate::app::LINK_PT);
+                label_end = r.x - app.px(4.0);
+            }
+            RowLook {
+                icon: if en.dir { folder(e.open.contains(&en.path)) } else { icons::files::for_name(&en.name) },
+                icon_color: if git == Some(FileState::Ignored) { FAINT } else { MUTED },
+                label: en.name.clone(),
+                label_color,
+                bold: en.depth == 0,
+                label_end,
+            }
+        },
+    );
+}
