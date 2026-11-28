@@ -78,13 +78,10 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
     }
-    let dir = crate::api::sock_dir();
-    if let Err(e) = std::fs::create_dir_all(&dir) {
+    if let Err(e) = crate::api::ensure_sock_dir() {
         eprintln!("pmux hold: {e}");
         return 1;
     }
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
     let (tx, rx) = channel();
     let stop = match stop_pipe() {
         Ok(p) => p,

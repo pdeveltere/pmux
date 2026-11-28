@@ -3,7 +3,7 @@ use crate::app::{Ev, Tx};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 
 /// Printed by `pmux guide`: how an agent running in a pane should use pmux.
@@ -59,13 +59,35 @@ pub fn sock_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(format!("/tmp/pmux-{}", unsafe { libc::getuid() })))
 }
 
+/// [`sock_dir`], created private to this user if it's missing. `/tmp` is shared, so a directory
+/// someone else made there (or a link they planted) would let them reach the sockets or redirect
+/// `hold.log`: refuse one that isn't a real directory owned by this user, and close one that
+/// others can enter.
+pub fn ensure_sock_dir() -> std::io::Result<PathBuf> {
+    let dir = sock_dir();
+    ensure_private_dir(&dir)?;
+    Ok(dir)
+}
+
+fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let m = std::fs::symlink_metadata(dir)?;
+    if !m.is_dir() || m.uid() != unsafe { libc::getuid() } {
+        let msg = format!("{} isn't a directory of yours: remove it and try again", dir.display());
+        return Err(Error::new(ErrorKind::PermissionDenied, msg));
+    }
+    if m.mode() & 0o077 != 0 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 /// Bind the window's API socket and serve it on a thread: each request goes to the event loop as
 /// `Ev::Api`, which sends the reply back. Fails if another window already has it.
 pub fn listen(tx: Tx) -> std::io::Result<PathBuf> {
-    let dir = sock_dir();
-    std::fs::create_dir_all(&dir)?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    let dir = ensure_sock_dir()?;
     // One window, at a fixed path: terminals outlive the window, so their $PMUX_SOCKET must
     // still reach the next one.
     let path = dir.join("pmux.sock");
@@ -172,5 +194,40 @@ pub fn client(mut args: Vec<String>) -> i32 {
             eprintln!("pmux: bad reply");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_private_dir;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    #[test]
+    fn sock_dir_is_made_private_and_links_are_refused() {
+        let base = std::env::temp_dir().join(format!("pmux-sockdir-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mode = |p: &std::path::Path| std::fs::symlink_metadata(p).unwrap().mode() & 0o777;
+
+        // Missing (parents too): created 0700.
+        let dir = base.join("a/run");
+        ensure_private_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+
+        // Ours but open to others: closed.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_private_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+
+        // A link (as someone could plant in /tmp): refused, even to a directory of ours.
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(ensure_private_dir(&link).is_err());
+
+        // A file in the way: refused.
+        let file = base.join("file");
+        std::fs::write(&file, b"").unwrap();
+        assert!(ensure_private_dir(&file).is_err());
+
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

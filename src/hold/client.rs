@@ -116,8 +116,7 @@ pub fn pump(mut r: UnixStream, f: impl Fn(Msg) -> bool + Send + 'static) {
 fn hold_cmd(args: &[&str]) -> Result<std::process::Command, String> {
     use std::os::unix::process::CommandExt;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = crate::api::sock_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = crate::api::ensure_sock_dir().map_err(|e| e.to_string())?;
     // A fresh holder starts a fresh log; a takeover adds to its predecessor's.
     let mut log = File::options();
     match args.is_empty() {
