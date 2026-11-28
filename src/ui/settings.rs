@@ -19,17 +19,7 @@ pub(super) fn settings(app: &App, p: &mut Painter, t: &SettingsTab, body: R, foc
     let f = g.search;
     p.round_rect(f, app.px(4.0), if focus { ACCENT } else { BORDER });
     p.round_rect(f.inset(line), app.px(4.0) - line, BG);
-    let tx = f.x + app.px(8.0);
-    let tr = R { x: tx, w: f.w - app.px(16.0), ..f };
-    let w = if t.query.is_empty() {
-        p.text("Search settings…", tr, 13.0, FAINT, false).min(0.0)
-    } else {
-        p.text(&t.query, tr, 13.0, TEXT, false)
-    };
-    if focus {
-        let x = (tx + w).min(f.x + f.w - app.px(6.0));
-        p.rect(R { x, y: f.y + app.px(7.0), w: app.px(1.5), h: f.h - app.px(14.0) }, TEXT);
-    }
+    field_text(app, p, f, &t.query, "Search settings…", focus.then(|| app.px(7.0)));
     let cur = sel.map(|i| FIELDS[i].section);
     for &(s, r) in &g.sections {
         let has = shown.iter().any(|&i| FIELDS[i].section == s);

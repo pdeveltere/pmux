@@ -7,6 +7,7 @@
 //! stepping or counting. Nothing is kept that output would make stale, apart from where the
 //! current match is.
 use super::{App, Focus};
+use crate::field::{self, Edit};
 use crate::input;
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
@@ -139,28 +140,22 @@ impl App {
     }
 
     /// A key while the find bar is open.
-    pub(super) fn term_find_key(&mut self, id: u32, k: &KeyEvent, ch: Option<char>) {
+    pub(super) fn term_find_key(&mut self, id: u32, k: &KeyEvent) {
+        let m = self.mods;
         let Some(f) = self.panes.get_mut(&id).and_then(|p| p.find.as_mut()) else { return };
         match input::named(k) {
-            Some(NamedKey::Escape) => return self.term_find_close(id),
-            Some(NamedKey::Enter) => return self.term_find_step(id, self.mods.shift_key()),
-            Some(NamedKey::Backspace) => {
-                f.query.pop();
-            }
-            _ => match ch.filter(|c| !c.is_control()) {
-                Some(c) if !self.mods.control_key() => f.query.push(c),
-                _ => return,
-            },
+            Some(NamedKey::Escape) => self.term_find_close(id),
+            Some(NamedKey::Enter) => self.term_find_step(id, m.shift_key()),
+            _ if field::key(&mut f.query, k, m) == Edit::Changed => self.term_find_search(id),
+            _ => {}
         }
-        self.term_find_search(id);
     }
 
     /// Pasted into the find bar.
     pub(super) fn term_find_paste(&mut self, id: u32, s: &str) {
-        if let Some(f) = self.panes.get_mut(&id).and_then(|p| p.find.as_mut()) {
-            f.query.push_str(s.lines().next().unwrap_or(""));
+        if self.panes.get_mut(&id).and_then(|p| p.find.as_mut()).is_some_and(|f| field::paste(&mut f.query, s)) {
+            self.term_find_search(id);
         }
-        self.term_find_search(id);
     }
 
     /// The query changed: go to the newest match.

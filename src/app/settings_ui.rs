@@ -2,11 +2,15 @@
 //! left, every setting with its description and a switch on the right. Switching one writes
 //! `settings.toml` (see `crate::settings::write`) and applies it.
 use super::{App, Focus, R};
-use crate::input;
+use crate::field::{self, Edit};
 use crate::settings::{self, FIELDS};
 use crate::term::Vt;
+use crate::{input, list};
 use winit::event::KeyEvent;
-use winit::keyboard::{ModifiersState, NamedKey};
+use winit::keyboard::NamedKey;
+
+/// Height of a setting's row, logical px.
+const ROW_H: f32 = 64.0;
 
 /// A settings tab's state.
 #[derive(Default)]
@@ -99,7 +103,7 @@ impl App {
                 items.push((Item::Section(s), R { x, y, w, h }));
                 y += h;
             }
-            let h = self.px(64.0);
+            let h = self.px(ROW_H);
             items.push((Item::Field(i), R { x, y, w, h }));
             y += h;
         }
@@ -194,8 +198,9 @@ impl App {
 
     /// A key without ⌘ for the focused settings tab: typing searches, ↑↓ select, Enter switches.
     pub(super) fn settings_tab_key(&mut self, id: u32, k: &KeyEvent) {
-        let (alt, ctrl, shift) = (self.mods.alt_key(), self.mods.control_key(), self.mods.shift_key());
-        let cn = ctrl.then(|| input::base_char(k, ModifiersState::empty())).flatten();
+        let m = self.mods;
+        // A page: about the settings that fit (each row is ROW_H tall).
+        let page = self.settings_body(id).map_or(1, |b| (b.h / self.px(ROW_H)) as usize).max(1);
         if input::named(k) == Some(NamedKey::Enter) {
             let i = self.panes.get(&id).and_then(|p| p.settings.as_ref()).and_then(|t| t.shown().get(t.sel).copied());
             if let Some(i) = i {
@@ -205,16 +210,20 @@ impl App {
         }
         let Some(t) = self.settings_mut(id) else { return };
         let n = t.shown().len();
-        match (input::named(k), cn) {
-            (Some(NamedKey::ArrowDown), _) | (_, Some('n')) => t.sel = (t.sel + 1).min(n.saturating_sub(1)),
-            (Some(NamedKey::ArrowUp), _) | (_, Some('p')) => t.sel = t.sel.saturating_sub(1),
-            (Some(NamedKey::Tab), _) => {
+        if let Some(d) = list::key_step(k, m, page) {
+            if n > 0 {
+                t.sel = list::step(t.sel, d, n, false);
+            }
+            return self.settings_reveal(id);
+        }
+        match input::named(k) {
+            Some(NamedKey::Tab) => {
                 // The next (previous) section's first setting.
                 let shown = t.shown();
                 let sec = |k: usize| shown.get(k).map(|&i| FIELDS[i].section);
                 let cur = sec(t.sel);
                 let mut k = t.sel;
-                if shift {
+                if m.shift_key() {
                     while k > 0 && sec(k) == cur {
                         k -= 1;
                     }
@@ -229,28 +238,18 @@ impl App {
                 }
                 t.sel = k;
             }
-            (Some(NamedKey::Escape), _) => {
+            Some(NamedKey::Escape) => {
                 if t.query.is_empty() {
                     return;
                 }
                 t.query.clear();
                 return self.settings_query_changed(id);
             }
-            (Some(NamedKey::Backspace), _) => {
-                let q = &mut t.query;
-                if alt {
-                    let e = q.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_').len();
-                    q.truncate(q[..e].trim_end_matches(|c: char| c.is_alphanumeric() || c == '_').len());
-                } else {
-                    q.pop();
-                }
-                return self.settings_query_changed(id);
-            }
-            _ if ctrl => return,
             _ => {
-                let Some(s) = &k.text else { return };
-                t.query.extend(s.chars().filter(|c| !c.is_control()));
-                return self.settings_query_changed(id);
+                if field::key(&mut t.query, k, m) == Edit::Changed {
+                    self.settings_query_changed(id);
+                }
+                return;
             }
         }
         self.settings_reveal(id);
@@ -259,28 +258,19 @@ impl App {
     /// ⌘ shortcuts of a focused settings tab. Returns false for the app's own.
     pub(super) fn settings_cmd_key(&mut self, k: &KeyEvent) -> bool {
         let Some(id) = self.focused_settings() else { return false };
-        match (input::named(k), input::base_char(k, ModifiersState::empty())) {
-            (Some(NamedKey::Backspace), _) => {
-                if let Some(t) = self.settings_mut(id) {
-                    t.query.clear();
-                }
-                self.settings_query_changed(id);
-            }
-            (_, Some('c')) => {
-                if let Some(t) = self.panes.get(&id).and_then(|p| p.settings.as_ref()) {
-                    crate::platform::clipboard_set(&t.query);
-                }
-            }
+        let m = self.mods;
+        match self.settings_mut(id).map(|t| field::key(&mut t.query, k, m)) {
+            Some(Edit::Changed) => self.settings_query_changed(id),
+            Some(Edit::Kept) => {}
             _ => return false,
         }
         true
     }
 
     pub(super) fn settings_paste(&mut self, id: u32, s: &str) {
-        if let Some(t) = self.settings_mut(id) {
-            t.query.push_str(s.lines().next().unwrap_or(""));
+        if self.settings_mut(id).is_some_and(|t| field::paste(&mut t.query, s)) {
+            self.settings_query_changed(id);
         }
-        self.settings_query_changed(id);
     }
 
     // ---- mouse ----

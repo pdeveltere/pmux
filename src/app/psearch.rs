@@ -2,9 +2,10 @@
 //! the worktree. Matching lives in `crate::search`.
 use super::{App, Focus, R};
 use crate::editor::Pos;
-use crate::input;
+use crate::field::{self, Edit};
 use crate::search::{Found, ProjectSearch, Query, Row};
 use crate::term::Vt;
+use crate::{input, list};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use winit::event::KeyEvent;
@@ -142,38 +143,24 @@ impl App {
 
     /// A key without ⌘ for the focused search tab.
     pub(super) fn search_tab_key(&mut self, id: u32, k: &KeyEvent) {
-        let (alt, ctrl, shift) = (self.mods.alt_key(), self.mods.control_key(), self.mods.shift_key());
+        let m = self.mods;
         let vis = self.search_rows(id);
         let Some(s) = self.search_mut(id) else { return };
-        let cn = ctrl.then(|| input::base_char(k, ModifiersState::empty())).flatten();
-        match (input::named(k), cn) {
-            (Some(NamedKey::Enter), _) => {
+        if let Some(d) = list::key_step(k, m, vis) {
+            return s.step(d, vis);
+        }
+        match input::named(k) {
+            Some(NamedKey::Enter) => {
                 // A changed query searches; otherwise Enter opens the selected match.
                 if s.searched.as_ref() != Some(&s.query) {
                     return self.run_search(id);
                 }
-                let sel = s.sel;
+                let sel = s.nav.sel;
                 self.open_hit(id, sel);
             }
-            (Some(NamedKey::ArrowDown), _) | (_, Some('n')) => s.step(1, vis),
-            (Some(NamedKey::ArrowUp), _) | (_, Some('p')) => s.step(-1, vis),
-            (Some(NamedKey::Tab), _) => s.step(if shift { -1 } else { 1 }, vis),
-            (Some(NamedKey::PageDown), _) => s.step(vis as isize, vis),
-            (Some(NamedKey::PageUp), _) => s.step(-(vis as isize), vis),
-            (Some(NamedKey::Backspace), _) => {
-                let q = &mut s.query.text;
-                if alt {
-                    let t = q.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_').len();
-                    q.truncate(q[..t].trim_end_matches(|c: char| c.is_alphanumeric() || c == '_').len());
-                } else {
-                    q.pop();
-                }
-            }
-            _ if ctrl => {}
+            Some(NamedKey::Tab) => s.step(if m.shift_key() { -1 } else { 1 }, vis),
             _ => {
-                if let Some(t) = &k.text {
-                    s.query.text.extend(t.chars().filter(|c| !c.is_control()));
-                }
+                field::key(&mut s.query.text, k, m);
             }
         }
     }
@@ -181,23 +168,13 @@ impl App {
     /// ⌘ shortcuts of a focused search tab. Returns false for the app's own.
     pub(super) fn search_cmd_key(&mut self, k: &KeyEvent) -> bool {
         let Some(id) = self.focused_search() else { return false };
-        let alt = self.mods.alt_key();
-        match (input::named(k), input::base_char(k, ModifiersState::empty())) {
+        let m = self.mods;
+        match input::base_char(k, ModifiersState::empty()) {
             // Zed's toggles: ⌥⌘C match case, ⌥⌘W whole word, ⌥⌘X regex.
-            (_, Some('c')) if alt => self.search_toggle(id, Toggle::Case),
-            (_, Some('w')) if alt => self.search_toggle(id, Toggle::Word),
-            (_, Some('x')) if alt => self.search_toggle(id, Toggle::Regex),
-            (Some(NamedKey::Backspace), _) => {
-                if let Some(s) = self.search_mut(id) {
-                    s.query.text.clear();
-                }
-            }
-            (_, Some('c')) => {
-                if let Some(s) = self.panes.get(&id).and_then(|p| p.search.as_ref()) {
-                    crate::platform::clipboard_set(&s.query.text);
-                }
-            }
-            _ => return false,
+            Some('c') if m.alt_key() => self.search_toggle(id, Toggle::Case),
+            Some('w') if m.alt_key() => self.search_toggle(id, Toggle::Word),
+            Some('x') if m.alt_key() => self.search_toggle(id, Toggle::Regex),
+            _ => return self.search_mut(id).is_some_and(|s| field::key(&mut s.query.text, k, m) != Edit::Unhandled),
         }
         true
     }
@@ -218,7 +195,7 @@ impl App {
 
     pub(super) fn search_paste(&mut self, id: u32, t: &str) {
         if let Some(s) = self.search_mut(id) {
-            s.query.text.push_str(t.lines().next().unwrap_or(""));
+            field::paste(&mut s.query.text, t);
         }
     }
 
@@ -256,15 +233,15 @@ impl App {
             return;
         }
         let Some(s) = self.search_mut(id) else { return };
-        let row = s.top + ((y - g.list.y) / g.row_h).floor() as usize;
+        let row = s.nav.top + ((y - g.list.y) / g.row_h).floor() as usize;
         match s.rows.get(row) {
             Some(Row::Hit(..)) => {
-                s.sel = row;
+                s.nav.sel = row;
                 self.open_hit(id, row);
             }
             // A file header opens the file at its first match.
             Some(Row::File(_)) => {
-                s.sel = row + 1;
+                s.nav.sel = row + 1;
                 self.open_hit(id, row + 1);
             }
             None => {}

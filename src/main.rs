@@ -3,6 +3,7 @@ mod app;
 mod config;
 mod detect;
 mod editor;
+mod field;
 mod files;
 mod finder;
 mod git;
@@ -12,6 +13,7 @@ mod hook;
 mod icons;
 mod import;
 mod input;
+mod list;
 #[cfg(target_os = "macos")]
 mod macmenu;
 #[cfg(target_os = "macos")]

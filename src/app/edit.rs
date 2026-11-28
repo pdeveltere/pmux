@@ -1,6 +1,7 @@
 //! Editor panes: opening files, keys, mouse and wheel for the focused editor.
 use super::{App, Focus, R};
 use crate::editor::{Editor, Move, Pos};
+use crate::field::{self, Edit};
 use crate::{input, platform};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -141,8 +142,10 @@ impl App {
         if let Some(e) = self.focused_editor() {
             match &e.search {
                 Some(f) if f.focused => {
-                    let q = format!("{}{}", f.query, s.lines().next().unwrap_or(""));
-                    e.set_query(q);
+                    let mut q = f.query.clone();
+                    if field::paste(&mut q, s) {
+                        e.set_query(q);
+                    }
                 }
                 _ => e.insert(s),
             }
@@ -187,38 +190,29 @@ impl App {
 
     /// A key without ⌘ while the find bar has the keyboard.
     fn search_key(&mut self, k: &KeyEvent) {
-        let (shift, alt, ctrl) = (self.mods.shift_key(), self.mods.alt_key(), self.mods.control_key());
+        let m = self.mods;
         let Some(e) = self.focused_editor() else { return };
-        let Some(q) = e.search.as_ref().map(|s| s.query.clone()) else { return };
         match input::named(k) {
             // Esc closes the bar, leaving the match selected.
             Some(NamedKey::Escape) => e.close_search(),
-            Some(NamedKey::Enter) => e.find_step(!shift),
-            Some(NamedKey::Backspace) => {
-                let mut q = q;
-                if alt {
-                    let t = q.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_').len();
-                    q.truncate(q[..t].trim_end_matches(|c: char| c.is_alphanumeric() || c == '_').len());
-                } else {
-                    q.pop();
-                }
-                e.set_query(q);
-            }
-            _ if ctrl => return,
-            _ => match &k.text {
-                Some(t) if !t.chars().any(char::is_control) => e.set_query(q + t),
-                _ => return,
-            },
+            Some(NamedKey::Enter) => e.find_step(!m.shift_key()),
+            _ if find_field_key(e, k, m) == Edit::Unhandled => return,
+            _ => {}
         }
         self.reveal_cursor();
     }
 
     /// ⌘ shortcuts the editor handles. Returns false for the app's own.
     pub(super) fn editor_cmd_key(&mut self, k: &KeyEvent, ch: Option<char>) -> bool {
-        let (shift, alt) = (self.mods.shift_key(), self.mods.alt_key());
+        let m = self.mods;
+        let (shift, alt) = (m.shift_key(), m.alt_key());
         let Some(e) = self.focused_editor() else { return false };
         // While the find bar has the keyboard, text shortcuts don't reach the buffer.
         let finding = e.search.as_ref().is_some_and(|s| s.focused);
+        if finding && find_field_key(e, k, m) != Edit::Unhandled {
+            self.reveal_cursor();
+            return true;
+        }
         let mut flash = None;
         let mut saved_settings = false;
         match (input::named(k), input::base_char(k, ModifiersState::empty()), ch.map(|c| c.to_ascii_lowercase())) {
@@ -237,10 +231,6 @@ impl App {
                     Ok(()) => format!("saved {name}"),
                     Err(err) => format!("couldn't save {name}: {err}"),
                 });
-            }
-            (Some(NamedKey::Backspace), _, _) if finding => e.set_query(String::new()),
-            (_, _, Some('c')) if finding => {
-                platform::clipboard_set(&e.search.as_ref().map(|s| s.query.clone()).unwrap_or_default());
             }
             (
                 Some(
@@ -336,4 +326,14 @@ impl App {
         let Some(e) = self.panes.get_mut(&id).and_then(|p| p.editor.as_mut()) else { return };
         e.scroll(-(n as isize) * 3);
     }
+}
+
+/// A field key for editor `e`'s find bar, searching again when the query changed.
+fn find_field_key(e: &mut Editor, k: &KeyEvent, m: ModifiersState) -> Edit {
+    let Some(mut q) = e.search.as_ref().map(|s| s.query.clone()) else { return Edit::Unhandled };
+    let r = field::key(&mut q, k, m);
+    if r == Edit::Changed {
+        e.set_query(q);
+    }
+    r
 }

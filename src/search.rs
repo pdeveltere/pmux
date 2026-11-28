@@ -157,10 +157,8 @@ pub struct ProjectSearch {
     pub found: Option<Found>,
     /// Flattened results: a header per file, then its hits.
     pub rows: Vec<Row>,
-    /// Selected row (always a `Row::Hit` when there are hits).
-    pub sel: usize,
-    /// First visible row.
-    pub top: usize,
+    /// Selected row (always a `Row::Hit` when there are hits) and first visible row.
+    pub nav: crate::list::ListNav,
     pub error: Option<String>,
     /// The search in flight, and its cancel flag.
     pub running: Option<(u64, Arc<AtomicBool>)>,
@@ -175,8 +173,7 @@ impl ProjectSearch {
             searched: None,
             found: None,
             rows: vec![],
-            sel: 0,
-            top: 0,
+            nav: Default::default(),
             error: None,
             running: None,
             hits: 0,
@@ -203,8 +200,8 @@ impl ProjectSearch {
         self.found = Some(f);
         self.searched = Some(q);
         self.running = None;
-        self.top = 0;
-        self.sel = self.rows.iter().position(|r| matches!(r, Row::Hit(..))).unwrap_or(0);
+        let sel = self.rows.iter().position(|r| matches!(r, Row::Hit(..))).unwrap_or(0);
+        self.nav = crate::list::ListNav { sel, top: 0 };
     }
 
     pub fn hit(&self, row: usize) -> Option<(&FileHits, &Hit)> {
@@ -219,26 +216,20 @@ impl ProjectSearch {
         if hits.is_empty() {
             return;
         }
-        let k = hits.partition_point(|&r| r < self.sel) as isize;
-        self.sel = hits[(k + d).clamp(0, hits.len() as isize - 1) as usize];
+        let k = hits.partition_point(|&r| r < self.nav.sel);
+        self.nav.sel = hits[crate::list::step(k, d, hits.len(), false)];
         self.show_sel(vis);
     }
 
     /// Scroll so the selection shows (with its file header when that's just above).
     pub fn show_sel(&mut self, vis: usize) {
-        let vis = vis.max(1);
-        let want =
-            if self.sel > 0 && matches!(self.rows[self.sel - 1], Row::File(_)) { self.sel - 1 } else { self.sel };
-        if want < self.top {
-            self.top = want;
-        } else if self.sel >= self.top + vis {
-            self.top = self.sel + 1 - vis;
-        }
+        let sel = self.nav.sel;
+        let header = sel > 0 && matches!(self.rows[sel - 1], Row::File(_));
+        self.nav.show(if header { sel - 1 } else { sel }, sel, vis);
     }
 
     pub fn scroll(&mut self, d: isize, vis: usize) {
-        let max = self.rows.len().saturating_sub(vis);
-        self.top = (self.top as isize + d).clamp(0, max as isize) as usize;
+        self.nav.scroll(d, self.rows.len(), vis);
     }
 }
 
@@ -281,6 +272,6 @@ mod tests {
         assert!(f.files.iter().any(|f| f.path == "src/search.rs"));
         let mut s = ProjectSearch::new(root, String::new());
         s.set_found(q("x"), f);
-        assert!(matches!(s.rows[s.sel], Row::Hit(..)));
+        assert!(matches!(s.rows[s.nav.sel], Row::Hit(..)));
     }
 }

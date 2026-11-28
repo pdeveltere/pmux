@@ -27,9 +27,7 @@ pub struct Finder {
     recent: Vec<usize>,
     pub query: String,
     pub matches: Vec<Match>,
-    pub sel: usize,
-    /// First visible result.
-    pub top: usize,
+    pub nav: crate::list::ListNav,
     pub hover: Option<usize>,
     /// The file list is still being read (`list` runs on a thread: `git ls-files` of a big repo
     /// takes a moment, and the popup shows at once).
@@ -53,8 +51,7 @@ impl Finder {
             recent: vec![],
             query: String::new(),
             matches: vec![],
-            sel: 0,
-            top: 0,
+            nav: Default::default(),
             hover: None,
             loading: true,
         }
@@ -80,8 +77,7 @@ impl Finder {
     /// Re-match after the query changed.
     pub fn update(&mut self) {
         let q: Vec<char> = self.query.chars().filter(|c| !c.is_whitespace()).collect();
-        self.sel = 0;
-        self.top = 0;
+        self.nav = Default::default();
         if q.is_empty() {
             let rest = (0..self.files.len()).filter(|i| !self.recent.contains(i));
             self.matches = self
@@ -112,21 +108,11 @@ impl Finder {
 
     /// Move the selection by `d`, wrapping, keeping it inside `vis` visible rows.
     pub fn step(&mut self, d: isize, vis: usize) {
-        let n = self.matches.len();
-        if n == 0 {
-            return;
-        }
-        self.sel = (self.sel as isize + d).rem_euclid(n as isize) as usize;
-        if self.sel < self.top {
-            self.top = self.sel;
-        } else if self.sel >= self.top + vis {
-            self.top = self.sel + 1 - vis;
-        }
+        self.nav.step(d, self.matches.len(), vis, true);
     }
 
     pub fn scroll(&mut self, d: isize, vis: usize) {
-        let max = self.matches.len().saturating_sub(vis);
-        self.top = (self.top as isize + d).clamp(0, max as isize) as usize;
+        self.nav.scroll(d, self.matches.len(), vis);
     }
 }
 

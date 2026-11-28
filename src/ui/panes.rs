@@ -364,24 +364,7 @@ fn search_bar(app: &App, p: &mut Painter, query: &str, case: bool, active: bool,
             BORDER
         },
     );
-    let tx = field.x + app.px(8.0);
-    let tr = R { x: tx, w: field.w - app.px(16.0), ..field };
-    let w = if query.is_empty() {
-        p.text("Search…", tr, 13.0, FAINT, false).min(0.0)
-    } else {
-        p.text(query, tr, 13.0, TEXT, false)
-    };
-    if active {
-        p.rect(
-            R {
-                x: (tx + w).min(field.x + field.w - app.px(6.0)),
-                y: field.y + app.px(5.0),
-                w: app.px(1.5),
-                h: field.h - app.px(10.0),
-            },
-            TEXT,
-        );
-    }
+    field_text(app, p, field, query, "Search…", active.then(|| app.px(5.0)));
     // Match case: highlighted when on (⌥⌘C).
     let aa = R { x: field.x + field.w + app.px(6.0), w: app.px(26.0), ..field };
     if case {
@@ -418,24 +401,7 @@ fn project_search(app: &App, p: &mut Painter, s: &crate::search::ProjectSearch, 
             BORDER
         },
     );
-    let tx = field.x + app.px(8.0);
-    let tr = R { x: tx, w: field.w - app.px(16.0), ..field };
-    let w = if s.query.text.is_empty() {
-        p.text("Search all files…", tr, 13.0, FAINT, false).min(0.0)
-    } else {
-        p.text(&s.query.text, tr, 13.0, TEXT, false)
-    };
-    if focus {
-        p.rect(
-            R {
-                x: (tx + w).min(field.x + field.w - app.px(6.0)),
-                y: field.y + app.px(5.0),
-                w: app.px(1.5),
-                h: field.h - app.px(10.0),
-            },
-            TEXT,
-        );
-    }
+    field_text(app, p, field, &s.query.text, "Search all files…", focus.then(|| app.px(5.0)));
     for (t, (label, on)) in g.toggles.iter().zip([("Aa", s.query.case), ("ab", s.query.word), (".*", s.query.regex)]) {
         if on {
             p.rect(*t, SELECT);
@@ -487,8 +453,8 @@ fn project_search(app: &App, p: &mut Painter, s: &crate::search::ProjectSearch, 
     glyphs.clear();
     let pad = app.px(10.0);
     let gutter = 6.0 * cw;
-    for (k, row) in s.rows.iter().enumerate().skip(s.top).take(g.rows() + 1) {
-        let y = g.list.y + (k - s.top) as f32 * g.row_h;
+    for (k, row) in s.rows.iter().enumerate().skip(s.nav.top).take(g.rows() + 1) {
+        let y = g.list.y + (k - s.nav.top) as f32 * g.row_h;
         if y >= g.list.y + g.list.h {
             break;
         }
@@ -514,7 +480,7 @@ fn project_search(app: &App, p: &mut Painter, s: &crate::search::ProjectSearch, 
             }
             Row::Hit(i, j) => {
                 let h = &found.files[i].hits[j];
-                let sel = k == s.sel;
+                let sel = k == s.nav.sel;
                 if sel {
                     p.rect(r, if focus { SELECT } else { HOVER });
                 }

@@ -295,6 +295,22 @@ fn panel_header(app: &App, p: &mut Painter, r: R, title: &str, focused: bool) {
     }
 }
 
+/// A one-line field's contents: `text` from 8px in (`hint`, faint, while it's empty), then the
+/// caret when `caret` is set: that far in from the field's top and bottom.
+fn field_text(app: &App, p: &mut Painter, f: R, text: &str, hint: &str, caret: Option<f32>) {
+    let tx = f.x + app.px(8.0);
+    let tr = R { x: tx, w: f.w - app.px(16.0), ..f };
+    let w = if text.is_empty() {
+        p.text(hint, tr, 13.0, FAINT, false).min(0.0)
+    } else {
+        p.text(text, tr, 13.0, TEXT, false)
+    };
+    if let Some(inset) = caret {
+        let x = (tx + w).min(f.x + f.w - app.px(6.0));
+        p.rect(R { x, y: f.y + inset, w: app.px(1.5), h: f.h - 2.0 * inset }, TEXT);
+    }
+}
+
 /// Row highlight, strongest first: selected in the focused panel, current (open / selected
 /// elsewhere), hovered.
 fn row_bg(selected: bool, current: bool, hover: bool) -> Option<C> {

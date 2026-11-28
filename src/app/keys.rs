@@ -1,18 +1,17 @@
 //! Keyboard: app shortcuts (⌘ and the C-a prefix), prompts, and routing keys to the focused part.
 use super::{App, Focus, Panel, Prompt, PromptKind};
-use crate::{config, input, platform};
+use crate::{config, field, input, platform};
 use alacritty_terminal::term::TermMode;
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{ModifiersState, NamedKey};
 
 impl App {
     pub fn on_paste(&mut self, s: &str) {
-        if let Some(f) = &mut self.finder {
-            f.query.extend(s.chars().filter(|c| !c.is_control()));
-            return f.update();
+        if self.finder.is_some() {
+            return self.finder_paste(s);
         }
         if let Some(p) = &mut self.prompt {
-            p.input.push_str(s.trim());
+            field::paste(&mut p.input, s.trim());
             return;
         }
         if self.has_focused_editor() {
@@ -56,6 +55,12 @@ impl App {
             return self.trash_selected();
         }
         if m.super_key() {
+            // ⌘⌫ / ⌘C edit a prompt's input; its other ⌘ keys are the app's.
+            if let Some(p) = &mut self.prompt {
+                if field::key(&mut p.input, k, m) != field::Edit::Unhandled {
+                    return;
+                }
+            }
             if self.prompt.is_none()
                 && (self.editor_cmd_key(k, ch)
                     || self.search_cmd_key(k)
@@ -98,7 +103,7 @@ impl App {
             return self.settings_tab_key(id, k);
         }
         if self.panes[&id].find.is_some() {
-            return self.term_find_key(id, k, ch);
+            return self.term_find_key(id, k);
         }
         let mode = self.panes[&id].vt.mode();
         let kitty = mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);
@@ -184,9 +189,6 @@ impl App {
                 self.end_inline(&p);
                 return self.submit(p);
             }
-            Some(NamedKey::Backspace) => {
-                p.input.pop();
-            }
             Some(NamedKey::Tab) => {
                 match &p.kind {
                     // A new project's name is relative to its workspace's folder.
@@ -203,9 +205,7 @@ impl App {
                 }
             }
             _ => {
-                if let Some(t) = &k.text {
-                    p.input.extend(t.chars().filter(|c| !c.is_control()));
-                }
+                field::key(&mut p.input, k, self.mods);
             }
         }
         self.prompt = Some(p);

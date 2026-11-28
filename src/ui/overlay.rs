@@ -41,9 +41,9 @@ pub(super) fn finder(app: &App, p: &mut Painter) {
         p.text(msg, R { x: row.x + app.px(8.0), w: row.w - app.px(16.0), ..row }, 13.0, MUTED, false);
         return;
     }
-    for (k, i) in (f.top..f.matches.len()).take(app.finder_rows()).enumerate() {
+    for (k, i) in (f.nav.top..f.matches.len()).take(app.finder_rows()).enumerate() {
         let row = app.finder_row(k);
-        if i == f.sel {
+        if i == f.nav.sel {
             p.rect(row, SELECT);
         } else if f.hover == Some(i) {
             p.rect(row, HOVER);
