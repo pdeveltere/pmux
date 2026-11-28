@@ -83,8 +83,9 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
         let r = t.bg;
         // One state dot on the right: the most urgent of the row's panes.
         let (dd, gap) = (app.px(7.0), app.px(5.0));
-        // Stateless panes (plain shells) get no dot.
-        let st = panes.iter().filter_map(|id| app.panes[id].state()).max();
+        // Stateless panes (plain shells) and idle agents get no dot: a done agent's dot goes once
+        // it's been looked at.
+        let st = panes.iter().filter_map(|id| app.panes[id].state()).filter(|s| *s != State::Idle).max();
         let dots_w = if st.is_some() { dd + gap } else { 0.0 };
         if let Some(st) = st {
             p.dot(t.right - dd / 2.0, r.y + r.h / 2.0, dd, state_color(Some(st)));
