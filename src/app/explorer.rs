@@ -1,8 +1,8 @@
 //! File explorer panel on the right: showing/hiding, keys, clicks, opening files.
-use super::{item, sep, Action, App, Ev, Focus, MenuItem};
+use super::{item, sep, Action, App, Ev, Focus, MenuItem, Prompt, PromptKind};
 use crate::files::Explorer;
 use crate::{git, input, platform, util};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use winit::event::{KeyEvent, MouseButton};
 use winit::keyboard::NamedKey;
@@ -127,7 +127,7 @@ impl App {
         let n = e.entries.len();
         let i = e.sel.min(n - 1);
         let dir = e.entries[i].dir;
-        let (mut toggled, mut open, mut leave) = (false, None, false);
+        let (mut toggled, mut open, mut leave, mut rename) = (false, None, false, false);
         let mut toggle = |e: &mut Explorer| {
             e.toggle(i);
             toggled = true;
@@ -158,6 +158,8 @@ impl App {
                 Some(NamedKey::Enter | NamedKey::Space) if dir => toggle(e),
                 Some(NamedKey::Enter) => open = Some(e.entries[i].path.clone()),
                 Some(NamedKey::Escape | NamedKey::Tab) => leave = true,
+                Some(NamedKey::F2) => rename = i > 0,
+                _ if ch == Some('r') => rename = i > 0,
                 _ => {}
             }
         }
@@ -171,6 +173,77 @@ impl App {
         if leave {
             self.focus_default();
         }
+        if rename {
+            self.start_rename(i);
+        }
+    }
+
+    /// The explorer row being renamed, if a rename is being typed.
+    pub fn renaming(&self) -> Option<&Path> {
+        match &self.prompt.as_ref()?.kind {
+            PromptKind::Rename(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// F2 / r / "Rename": type a new name over explorer row `i` (never the root).
+    pub(super) fn start_rename(&mut self, i: usize) {
+        let vis = self.files_visible_rows();
+        let Some(e) = self.explorer_mut() else { return };
+        let Some(en) = e.entries.get(i).filter(|_| i > 0) else { return };
+        let p = Prompt::rename(en.path.clone(), &en.name, en.dir);
+        e.sel = i;
+        e.reveal_sel(vis);
+        self.menu = None;
+        self.prompt = Some(p);
+        self.focus = Focus::Files;
+        self.dirty = true;
+    }
+
+    /// Rename explorer file or folder `from` to `name` (in the same folder), keeping the tree's
+    /// expanded folders, the selection, and editor tabs on the moved files.
+    pub(super) fn rename_file(&mut self, from: &Path, name: &str) {
+        if name == util::file_name(from) {
+            return;
+        }
+        if name.contains('/') || name == "." || name == ".." {
+            return self.say(format!("not a file name: {name}"));
+        }
+        let Some(parent) = from.parent() else { return };
+        let to = parent.join(name);
+        // A case-only change on a case-insensitive disk "exists" already: that's the same file.
+        let same = std::fs::canonicalize(&to).ok() == std::fs::canonicalize(from).ok();
+        if to.symlink_metadata().is_ok() && !same {
+            return self.say(format!("{name} already exists"));
+        }
+        if let Err(err) = std::fs::rename(from, &to) {
+            return self.say(format!("couldn't rename {}: {err}", util::file_name(from)));
+        }
+        let moved = |p: &Path| -> Option<PathBuf> { Some(to.join(p.strip_prefix(from).ok()?)) };
+        for pane in self.panes.values_mut() {
+            if let Some(ed) = pane.editor.as_mut() {
+                if let Some(np) = moved(&ed.path) {
+                    ed.path = np;
+                }
+            }
+        }
+        for r in &mut self.recent_files {
+            if let Some(np) = moved(r) {
+                *r = np;
+            }
+        }
+        let vis = self.files_visible_rows();
+        if let Some(e) = self.explorer_mut() {
+            e.open = e.open.drain().map(|d| moved(&d).unwrap_or(d)).collect();
+            e.rebuild();
+            if let Some(i) = e.entries.iter().position(|en| en.path == to) {
+                e.sel = i;
+            }
+            e.reveal_sel(vis);
+        }
+        self.editors_rewatch();
+        self.files_rewatch();
+        self.refresh_status();
     }
 
     fn open_files_menu(&mut self, row: Option<usize>, x: f32, y: f32) {
@@ -202,6 +275,7 @@ impl App {
         items.push(item(platform::REVEAL_LABEL, Action::Reveal(path.clone())));
         if i > 0 {
             items.push(sep());
+            items.push(item("Rename  F2", Action::Rename(path.clone())));
             items.push(item("Trash  ⌘⌫", Action::Trash(path)));
         }
         self.show_menu(items, x, y);

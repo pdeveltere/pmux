@@ -128,6 +128,11 @@ impl App {
                 }
             }
             Action::Trash(p) => self.trash_file(&p),
+            Action::Rename(p) => {
+                if let Some(i) = self.explorer().and_then(|e| e.entries.iter().position(|en| en.path == p)) {
+                    self.start_rename(i);
+                }
+            }
             Action::Delete(c) => self.request_close(c),
             Action::Sep => {}
         }

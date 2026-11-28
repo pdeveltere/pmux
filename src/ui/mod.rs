@@ -7,7 +7,7 @@ mod settings;
 mod sidebar;
 
 use crate::app::{
-    ago, is_default_branch, proj_key, subtree_end, ws_key, Action, AgentRow, App, Focus, Group, Pane, Panel,
+    ago, is_default_branch, proj_key, subtree_end, ws_key, Action, AgentRow, App, Focus, Group, Pane, Panel, Prompt,
     PromptKind, Row, State, TabHit, Tree, TreeRow, R,
 };
 use crate::git::FileState;
@@ -326,6 +326,18 @@ fn row_bg(selected: bool, current: bool, hover: bool) -> Option<C> {
     } else {
         None
     }
+}
+
+/// A prompt's selection and caret, for its text drawn at `x` in `r` (`pt`, regular weight).
+fn prompt_caret(app: &App, p: &mut Painter, pr: &Prompt, x: f32, r: R, pt: f32, max_x: f32) {
+    let at = |p: &mut Painter, i: usize| (x + p.measure(&pr.input[..i], pt, false)).min(max_x);
+    let (y, h) = (r.y + app.px(4.0), r.h - app.px(8.0));
+    if let Some((a, b)) = pr.selection() {
+        let (xa, xb) = (at(p, a), at(p, b));
+        p.rect(R { x: xa, y, w: xb - xa, h }, SELECT_TERM);
+    }
+    let cx = (at(p, pr.cursor) + app.px(if pr.cursor == 0 { 0.0 } else { 1.0 })).min(max_x - app.px(2.0));
+    p.rect(R { x: cx, y, w: app.px(1.5), h }, TEXT);
 }
 
 /// What a tree row shows. Folders show open/closed folder icons; there are no chevrons.

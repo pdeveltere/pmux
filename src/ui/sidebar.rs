@@ -68,8 +68,7 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
                 let icon = if matches!(pr.kind, PromptKind::NewWorktree(_)) { &icons::BRANCH } else { &icons::FOLDER };
                 p.rect(t.bg, ACCENT);
                 p.rect(t.bg.inset(app.hairline()), SIDEBAR);
-                let cx = (t.text_x + p.measure(&pr.input, 13.0, false) + app.px(1.0)).min(t.right - app.px(2.0));
-                p.rect(R { x: cx, y: t.bg.y + app.px(4.0), w: app.px(1.5), h: t.bg.h - app.px(8.0) }, TEXT);
+                prompt_caret(app, p, pr, t.text_x, t.bg, 13.0, t.right);
                 return RowLook {
                     icon,
                     icon_color: MUTED,
@@ -247,6 +246,20 @@ pub(super) fn files(app: &App, p: &mut Painter) {
                 let r = app.files_link_icon(t);
                 p.icon_pt(&icons::ARROW_UP_RIGHT, r, label_color, crate::app::LINK_PT);
                 label_end = r.x - app.px(4.0);
+            }
+            // Being renamed: an edit field over the row, the icon following the typed name.
+            if let Some(pr) = app.prompt.as_ref().filter(|_| app.renaming() == Some(en.path.as_path())) {
+                p.rect(t.bg, ACCENT);
+                p.rect(t.bg.inset(app.hairline()), SIDEBAR);
+                prompt_caret(app, p, pr, t.text_x, t.bg, 13.0, t.right);
+                return RowLook {
+                    icon: if en.dir { folder(e.open.contains(&en.path)) } else { icons::files::for_name(&pr.input) },
+                    icon_color: MUTED,
+                    label: pr.input.clone(),
+                    label_color: TEXT,
+                    bold: false,
+                    label_end: t.right - app.px(4.0),
+                };
             }
             RowLook {
                 icon: if en.dir { folder(e.open.contains(&en.path)) } else { icons::files::for_name(&en.name) },

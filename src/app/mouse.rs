@@ -138,7 +138,12 @@ impl App {
         // A click away from the prompt (the status bar, or the sidebar row being typed in) cancels
         // it, like Esc, so it can't leave the rest of the window unresponsive.
         if let Some(inline) = self.prompt.as_ref().map(|p| p.inline) {
-            let on_it = if inline {
+            let on_it = if let Some(r) = self.renaming() {
+                self.files_rect().contains(x, y)
+                    && self
+                        .files_row_at(y)
+                        .is_some_and(|i| self.explorer().and_then(|e| e.entries.get(i)).is_some_and(|en| en.path == r))
+            } else if inline {
                 self.sidebar_rect().contains(x, y)
                     && self.sidebar_row_at(y).is_some_and(|i| matches!(self.rows()[i], Row::New(..)))
             } else {

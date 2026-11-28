@@ -196,6 +196,8 @@ pub enum Action {
     FileToggle(PathBuf),
     /// Move an explorer file or folder to the Trash.
     Trash(PathBuf),
+    /// Rename an explorer file or folder in place.
+    Rename(PathBuf),
     Delete(Close),
     Sep,
 }
@@ -222,24 +224,134 @@ pub enum PromptKind {
     AddProject(String),
     NewWorkspace,
     NewWorktree(PathBuf),
+    /// Rename this explorer file or folder, typed over its row.
+    Rename(PathBuf),
 }
 
 pub struct Prompt {
     pub kind: PromptKind,
     pub label: String,
     pub input: String,
-    /// Typed in a new sidebar row (`Row::New`) instead of the status bar.
+    /// Caret, a byte offset into `input` on a char boundary.
+    pub cursor: usize,
+    /// Selection start; the selection runs between `anchor` and `cursor`.
+    pub anchor: Option<usize>,
+    /// Typed in a tree row (a new sidebar row, or the explorer row being renamed) instead of the status bar.
     pub inline: bool,
 }
 
 impl Prompt {
     pub(super) fn new(kind: PromptKind, label: impl Into<String>, input: &str) -> Self {
-        Prompt { kind, label: label.into(), input: input.into(), inline: false }
+        Prompt { kind, label: label.into(), input: input.into(), cursor: input.len(), anchor: None, inline: false }
     }
     /// A name typed in a new sidebar row, like a new folder in Zed's project panel.
     pub(super) fn inline(kind: PromptKind) -> Self {
         Prompt { inline: true, ..Prompt::new(kind, "", "") }
     }
+    /// Rename `path` in place: its name with the stem selected, like Zed and Finder.
+    pub(super) fn rename(path: PathBuf, name: &str, dir: bool) -> Self {
+        let stem = if dir { name.len() } else { name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len()) };
+        Prompt { cursor: stem, anchor: Some(0), inline: true, ..Prompt::new(PromptKind::Rename(path), "", name) }
+    }
+
+    /// The selected byte range, if any.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let a = self.anchor.filter(|&a| a != self.cursor)?;
+        Some((a.min(self.cursor), a.max(self.cursor)))
+    }
+
+    /// Delete the selection; false when there is none.
+    fn cut(&mut self) -> bool {
+        let Some((a, b)) = self.selection() else {
+            self.anchor = None;
+            return false;
+        };
+        self.input.replace_range(a..b, "");
+        self.cursor = a;
+        self.anchor = None;
+        true
+    }
+
+    pub fn insert(&mut self, s: &str) {
+        self.cut();
+        self.input.insert_str(self.cursor, s);
+        self.cursor += s.len();
+    }
+
+    /// Backspace (`word`: ⌥, back to a word start; `all`: ⌘, to the line start).
+    pub fn backspace(&mut self, word: bool, all: bool) {
+        if self.cut() {
+            return;
+        }
+        let to = if all {
+            0
+        } else if word {
+            word_left(&self.input, self.cursor)
+        } else {
+            prev_char(&self.input, self.cursor)
+        };
+        self.input.replace_range(to..self.cursor, "");
+        self.cursor = to;
+    }
+
+    pub fn delete(&mut self) {
+        if self.cut() {
+            return;
+        }
+        let to = next_char(&self.input, self.cursor);
+        self.input.replace_range(self.cursor..to, "");
+    }
+
+    /// Move the caret (`extend`: ⇧, grow the selection). Without ⇧ a selection collapses to its edge.
+    pub fn move_to(&mut self, to: usize, extend: bool) {
+        if extend {
+            self.anchor.get_or_insert(self.cursor);
+        } else {
+            self.anchor = None;
+        }
+        self.cursor = to;
+    }
+
+    /// Caret target for ←/→ (`word`: ⌥, by word; `all`: ⌘, to an end), collapsing a selection first.
+    pub fn step(&self, right: bool, word: bool, all: bool, extend: bool) -> usize {
+        if let (Some((a, b)), false) = (self.selection(), extend) {
+            return if right { b } else { a };
+        }
+        let (s, c) = (&self.input, self.cursor);
+        match (right, word, all) {
+            (true, _, true) => s.len(),
+            (false, _, true) => 0,
+            (true, true, _) => word_right(s, c),
+            (false, true, _) => word_left(s, c),
+            (true, false, _) => next_char(s, c),
+            (false, false, _) => prev_char(s, c),
+        }
+    }
+
+    pub fn set(&mut self, s: String) {
+        self.cursor = s.len();
+        self.anchor = None;
+        self.input = s;
+    }
+}
+
+fn prev_char(s: &str, i: usize) -> usize {
+    s[..i].char_indices().next_back().map_or(0, |(j, _)| j)
+}
+
+fn next_char(s: &str, i: usize) -> usize {
+    s[i..].chars().next().map_or(i, |c| i + c.len_utf8())
+}
+
+fn word_left(s: &str, i: usize) -> usize {
+    let t = s[..i].trim_end_matches(|c: char| !c.is_alphanumeric());
+    t.trim_end_matches(char::is_alphanumeric).len()
+}
+
+fn word_right(s: &str, i: usize) -> usize {
+    let rest = &s[i..];
+    let t = rest.trim_start_matches(|c: char| !c.is_alphanumeric());
+    s.len() - t.trim_start_matches(char::is_alphanumeric).len()
 }
 
 /// Where a dragged sidebar row lands: insertion index before removal.
@@ -306,5 +418,31 @@ mod tests {
         assert_eq!((v.tabs.len(), v.tab), (1, 0));
         v.reveal(2);
         assert_eq!(v.cur().unwrap().panes, vec![2]);
+    }
+
+    #[test]
+    fn rename_prompt_editing() {
+        let mut p = Prompt::rename(PathBuf::from("/x/main.rs"), "main.rs", false);
+        assert_eq!(p.selection(), Some((0, 4)), "stem selected");
+        p.insert("lib");
+        assert_eq!((p.input.as_str(), p.cursor), ("lib.rs", 3));
+        p.move_to(p.step(true, false, false, false), false);
+        p.backspace(false, false);
+        assert_eq!(p.input, "librs");
+        p.insert("é.");
+        p.backspace(false, false);
+        p.move_to(p.step(false, false, false, false), false);
+        p.delete();
+        assert_eq!(p.input, "librs");
+        p.move_to(p.step(false, false, true, true), true);
+        assert_eq!(p.selection(), Some((0, 3)));
+        p.backspace(false, false);
+        assert_eq!((p.input.as_str(), p.cursor), ("rs", 0));
+        let mut d = Prompt::rename(PathBuf::from("/x/.github"), ".github", false);
+        assert_eq!(d.selection(), Some((0, 7)), "a dotfile is all stem");
+        d.move_to(d.input.len(), false);
+        d.insert("-old two");
+        d.backspace(true, false);
+        assert_eq!(d.input, ".github-old ");
     }
 }
