@@ -67,14 +67,14 @@ pmux language install rust python   prebuilt grammars (checked against hashes pi
 pmux language add <owner/repo|dir>  build any tree-sitter grammar from source (needs a C compiler)
 ```
 
-They live in `~/.pmux/languages/<name>/`. The list is `languages/registry.toml`.
+They live in `~/.pmux/languages/<name>/`. The list is `assets/languages/registry.toml`.
 
 ## Credits
 
 - File icons are generated from [Zed](https://github.com/zed-industries/zed)'s file icon set
   (`tools/zed_icons.py`).
 - Syntax highlighting: [tree-sitter](https://github.com/tree-sitter/tree-sitter) grammars and their
-  highlight queries (MIT), from the repos listed in `languages/registry.toml`.
+  highlight queries (MIT), from the repos listed in `assets/languages/registry.toml`.
 - Ideas from c11, cmux, tmux and Herdr.
 
 ## License

@@ -4,8 +4,8 @@
 //!
 //! Three ways to get one there:
 //! - `pmux language install <name>` (or the offer in an editor): a prebuilt pack from this repo's
-//!   releases, listed in `languages/registry.toml` and checked against the SHA-256 pinned in
-//!   `languages/hashes.toml` (a grammar is native code running inside pmux).
+//!   releases, listed in `assets/languages/registry.toml` and checked against the SHA-256 pinned in
+//!   `assets/languages/hashes.toml` (a grammar is native code running inside pmux).
 //! - `pmux language add <repo|dir>`: build any tree-sitter grammar from source with the system C
 //!   compiler.
 //! - Drop a folder in by hand.
@@ -20,14 +20,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
-const REGISTRY: &str = include_str!("../languages/registry.toml");
-const HASHES: &str = include_str!("../languages/hashes.toml");
+const REGISTRY: &str = include_str!("../assets/languages/registry.toml");
+const HASHES: &str = include_str!("../assets/languages/hashes.toml");
 const RELEASES: &str = "https://github.com/pdeveltere/pmux/releases/download";
 
 /// The compiled grammar's file name in a language folder.
 pub const LIB: &str = if cfg!(target_os = "macos") { "grammar.dylib" } else { "grammar.so" };
 
-/// `languages/registry.toml`.
+/// `assets/languages/registry.toml`.
 #[derive(Deserialize)]
 pub struct Registry {
     pub release: String,
@@ -35,7 +35,7 @@ pub struct Registry {
     pub languages: Vec<Entry>,
 }
 
-/// A language in the registry (see `languages/registry.toml` for the fields).
+/// A language in the registry (see `assets/languages/registry.toml` for the fields).
 #[derive(Deserialize, Clone)]
 pub struct Entry {
     pub name: String,
@@ -105,7 +105,7 @@ pub struct Installed {
 /// The registry, parsed once (a test checks it parses).
 pub fn registry() -> &'static Registry {
     static R: OnceLock<Registry> = OnceLock::new();
-    R.get_or_init(|| toml::from_str(REGISTRY).expect("languages/registry.toml parses"))
+    R.get_or_init(|| toml::from_str(REGISTRY).expect("assets/languages/registry.toml parses"))
 }
 
 /// This machine's pack platform, if packs are built for it.
@@ -124,7 +124,7 @@ pub fn platform() -> Option<&'static str> {
 /// The pinned SHA-256 of `name`'s pack for `platform`.
 fn pinned(platform: &str, name: &str) -> Option<String> {
     static H: OnceLock<toml::Table> = OnceLock::new();
-    let t = H.get_or_init(|| toml::from_str(HASHES).expect("languages/hashes.toml parses"));
+    let t = H.get_or_init(|| toml::from_str(HASHES).expect("assets/languages/hashes.toml parses"));
     t.get(platform)?.get(name)?.as_str().map(str::to_string)
 }
 
@@ -486,7 +486,7 @@ fn queries(
 }
 
 /// Build every registry language into `out/<name>-<platform>.tar.gz`, and write their hashes to
-/// `out/hashes.toml` (copy it to `languages/hashes.toml`). `only` limits it to some languages.
+/// `out/hashes.toml` (copy it to `assets/languages/hashes.toml`). `only` limits it to some languages.
 pub fn pack(out: &Path, only: &[&str]) -> Result<(), String> {
     let plat = platform().ok_or("no pack platform for this machine")?;
     let work = out.join(".src");
