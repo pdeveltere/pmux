@@ -86,13 +86,16 @@ pub(super) fn menu(app: &App, p: &mut Painter) {
             p.rect(ir, SELECT);
         }
         let danger = matches!(a, Action::Delete(_));
-        p.text(
-            label,
-            R { x: ir.x + app.px(10.0), w: ir.w - app.px(20.0), ..ir },
-            13.0,
-            if danger { DANGER } else { TEXT },
-            false,
-        );
+        // A label's shortcut follows a double space ("Rename  F2"): drawn muted, flush right.
+        let (label, key) = label.split_once("  ").map_or((label.as_str(), ""), |(l, k)| (l, k.trim()));
+        let (pad, mut text_w) = (app.px(10.0), ir.w - app.px(20.0));
+        if !key.is_empty() {
+            let kw = p.measure(key, 12.0, false);
+            let kx = ir.x + ir.w - pad - kw;
+            p.text(key, R { x: kx, w: kw + 1.0, ..ir }, 12.0, MUTED, false);
+            text_w = kx - app.px(8.0) - (ir.x + pad);
+        }
+        p.text(label, R { x: ir.x + pad, w: text_w, ..ir }, 13.0, if danger { DANGER } else { TEXT }, false);
     }
 }
 
