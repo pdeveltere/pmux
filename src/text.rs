@@ -3,6 +3,7 @@
 //! UI text (sidebar, headers) is shaped with cosmic-text and cached per string.
 use crate::gpu::{ATLAS, ATLAS_MAX};
 use crate::icons::{self, Icon};
+use cosmic_text::fontdb;
 use cosmic_text::{
     Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent, Weight,
 };
@@ -48,6 +49,8 @@ pub struct Fonts {
     default_ui: String,
     /// The settings last applied: (terminal family, UI family, size); `configure` compares.
     applied: (String, String, f32),
+    /// Whether the terminal and UI families have (bold, italic) faces.
+    styles: ((bool, bool), (bool, bool)),
     pub scale: f32,
     pub mono_pt: f32,
     pub cell_w: f32,
@@ -86,6 +89,40 @@ fn fixed_width(data: &[u8], index: u32) -> bool {
     }
 }
 
+/// Give faces named bold that say they're regular their real weight. Older fonts (Courier's
+/// `.ttc` among them) report every face as 400, so asking for bold found no face and fell back
+/// to another family.
+fn fix_bold_weights(db: &mut fontdb::Database) {
+    let named = |ps: &str| {
+        let style = ps.rsplit_once('-').map_or("", |(_, s)| s).to_ascii_lowercase();
+        if style.contains("semibold") || style.contains("demibold") {
+            Some(fontdb::Weight::SEMIBOLD)
+        } else if style.contains("bold") {
+            Some(fontdb::Weight::BOLD)
+        } else {
+            None
+        }
+    };
+    let wrong: Vec<_> =
+        db.faces().filter_map(|f| Some((f.id, named(&f.post_script_name).filter(|w| f.weight < *w)?))).collect();
+    for (id, w) in wrong {
+        let Some(mut info) = db.face(id).cloned() else { continue };
+        db.remove_face(id);
+        info.weight = w;
+        db.push_face_info(info);
+    }
+}
+
+/// Whether family `fam` has a bold face, and an italic one (without, bold or italic text uses
+/// its regular face rather than some other family's).
+fn has_styles(fs: &FontSystem, fam: &str) -> (bool, bool) {
+    if matches!(fam, "monospace" | "sans-serif") {
+        return (true, true);
+    }
+    let faces = || fs.db().faces().filter(|f| f.families.iter().any(|(n, _)| n == fam));
+    (faces().any(|f| f.weight >= fontdb::Weight::SEMIBOLD), faces().any(|f| f.style != fontdb::Style::Normal))
+}
+
 fn pick(fs: &FontSystem, names: &[&str]) -> Option<String> {
     let db = fs.db();
     names
@@ -101,7 +138,9 @@ const UI_SCALE: f32 = 16.0 * 0.875 / 13.0;
 
 impl Fonts {
     pub fn new(scale: f32) -> Self {
-        let fs = FontSystem::new();
+        let (locale, mut db) = FontSystem::new().into_locale_and_db();
+        fix_bold_weights(&mut db);
+        let fs = FontSystem::new_with_locale_and_db(locale, db);
         let mono = pick(&fs, &[".SF NS Mono", "SF Mono", "Menlo", "DejaVu Sans Mono", "Consolas", "Liberation Mono"])
             .unwrap_or_else(|| "monospace".into());
         let ui = pick(
@@ -118,12 +157,14 @@ impl Fonts {
             ],
         )
         .unwrap_or_else(|| "sans-serif".into());
+        let styles = (has_styles(&fs, &mono), has_styles(&fs, &ui));
         let mut f = Fonts {
             fs,
             swash: SwashCache::new(),
             default_mono: mono.clone(),
             default_ui: ui.clone(),
             applied: (String::new(), String::new(), MONO_PT),
+            styles,
             mono,
             ui,
             scale,
@@ -181,6 +222,7 @@ impl Fonts {
         };
         self.mono = resolve(mono, &self.default_mono.clone());
         self.ui = resolve(ui, &self.default_ui.clone());
+        self.styles = (has_styles(&self.fs, &self.mono), has_styles(&self.fs, &self.ui));
         self.mono_pt = size;
         self.reset();
         missing
@@ -203,8 +245,8 @@ impl Fonts {
                 continue;
             }
             let mono = f.monospaced
-                || (f.weight == cosmic_text::fontdb::Weight::NORMAL
-                    && f.style == cosmic_text::fontdb::Style::Normal
+                || (f.weight == fontdb::Weight::NORMAL
+                    && f.style == fontdb::Style::Normal
                     && db.with_face_data(f.id, fixed_width).unwrap_or(false));
             *seen.entry(name.as_str()).or_default() |= mono;
         }
@@ -243,7 +285,9 @@ impl Fonts {
 
     fn shape(&mut self, s: &str, px: f32, mono: bool, bold: bool, italic: bool) -> Shaped {
         let fam = if mono { self.mono.clone() } else { self.ui.clone() };
-        let attrs = Self::attrs(&fam, bold, italic);
+        let has = if mono { self.styles.0 } else { self.styles.1 };
+        // Without the face asked for, the family's regular one beats another family's.
+        let attrs = Self::attrs(&fam, bold && has.0, italic && has.1);
         let mut b = Buffer::new(&mut self.fs, Metrics::new(px, (px * 1.3).round()));
         b.set_size(None, None);
         b.set_text(s, &attrs, Shaping::Advanced, None);
