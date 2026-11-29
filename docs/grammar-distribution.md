@@ -10,8 +10,8 @@ Investigated 2026-11-29; numbers measured on an Apple M4.
   `injections.scm`. Only JSON and TOML are compiled in.
 - Three ways in: the editor's install offer or `pmux language install <name>` (prebuilt pack),
   `pmux language add <repo|dir>` (built from source with the system C compiler), or a folder by hand.
-- Prebuilt packs are assets of release `languages-1` of the pmux repo. `languages/registry.toml` lists 20
-  languages; `languages/hashes.toml` pins each pack's SHA-256 and is compiled into the binary
+- Prebuilt packs are assets of release `languages-1` of the pmux repo. `assets/languages/registry.toml` lists 20
+  languages; `assets/languages/hashes.toml` pins each pack's SHA-256 and is compiled into the binary
   (`include_str!`), so a swapped asset is refused.
 - Gaps: packs exist for **macOS only** (no `[linux]` hashes); grammars are pinned to **tags**, which can
   move; and grammar packs clutter the pmux repo's releases.
