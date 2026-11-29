@@ -3,7 +3,7 @@
 //! `settings.toml` (see `crate::settings::write`) and applies it.
 use super::{App, Focus, R};
 use crate::field::{self, Edit};
-use crate::settings::{self, FIELDS};
+use crate::settings::{self, Kind, FIELDS};
 use crate::term::Vt;
 use crate::{input, list};
 use winit::event::KeyEvent;
@@ -65,12 +65,25 @@ pub struct SettingsGeom {
     pub total: f32,
 }
 
+/// What the picker shows for an empty font setting.
+pub const DEFAULT_FONT: &str = "Default";
+
 impl SettingsGeom {
-    /// A setting's switch, at the right of its row.
-    pub fn switch(&self, app: &App, row: R) -> R {
-        let (w, h) = (app.px(32.0), app.px(18.0));
+    /// A setting's control (switch, stepper or picker button), at the right of its row.
+    pub fn control(&self, app: &App, row: R, kind: &Kind) -> R {
+        let (w, h) = match kind {
+            Kind::Bool(_) => (app.px(32.0), app.px(18.0)),
+            Kind::Number { .. } => (app.px(108.0), app.px(28.0)),
+            Kind::Pick(_) => (app.px(240.0).min(row.w * 0.5), app.px(28.0)),
+        };
         R { x: row.x + row.w - w, y: row.y + ((row.h - h) / 2.0).round(), w, h }
     }
+}
+
+/// A stepper's − and + buttons.
+pub fn stepper_buttons(app: &App, c: R) -> (R, R) {
+    let b = app.px(28.0);
+    (R { w: b, ..c }, R { x: c.x + c.w - b, w: b, ..c })
 }
 
 impl App {
@@ -146,16 +159,113 @@ impl App {
         self.layout().into_iter().find(|p| p.id == id).map(|p| p.body)
     }
 
-    /// Flip setting `FIELDS[i]`: write it to the file, then apply the file.
-    fn settings_flip(&mut self, i: usize) {
-        let f = &FIELDS[i];
-        let v = !(f.get)(&self.settings);
-        match settings::write(f.key, if v { "true" } else { "false" }) {
+    /// Write `key = value` (a TOML value) to the file, then apply the file.
+    fn settings_set(&mut self, key: &str, value: &str) {
+        match settings::write(key, value) {
             Ok(()) => {
                 self.reload_settings();
             }
             Err(e) => self.say(e),
         }
+    }
+
+    /// Enter or a click on setting `FIELDS[i]`: flip a switch, open a picker.
+    fn settings_activate(&mut self, i: usize) {
+        let f = &FIELDS[i];
+        match f.kind {
+            Kind::Bool(get) => {
+                let v = !get(&self.settings);
+                self.settings_set(f.key, if v { "true" } else { "false" });
+            }
+            Kind::Number { .. } => {}
+            Kind::Pick(get) => {
+                let cur = get(&self.settings).to_string();
+                self.open_picker(f.key, &cur);
+            }
+        }
+    }
+
+    /// Change number setting `FIELDS[i]` by `d` steps.
+    fn settings_step(&mut self, i: usize, d: f32) {
+        let f = &FIELDS[i];
+        if let Kind::Number { get, min, max, step } = f.kind {
+            let old = get(&self.settings);
+            let v = (old + d * step).clamp(min, max);
+            if v != old {
+                self.settings_set(f.key, &format!("{v}"));
+            }
+        }
+    }
+
+    /// The choices for picker setting `key`, as shown.
+    fn choices(&self, key: &str) -> Vec<String> {
+        let with_default = |v: &[String]| std::iter::once(DEFAULT_FONT.to_string()).chain(v.iter().cloned()).collect();
+        match key {
+            "theme" => crate::theme::names(),
+            "font_family" => with_default(&self.mono_fonts),
+            "ui_font_family" => with_default(&self.all_fonts),
+            "prefix" => super::bindings::PREFIXES.iter().map(|s| (*s).to_string()).collect(),
+            _ => vec![],
+        }
+    }
+
+    /// The popup choosing setting `key`, its current value `cur` selected.
+    fn open_picker(&mut self, key: &'static str, cur: &str) {
+        let mut choices = self.choices(key);
+        let shown = if cur.is_empty() { DEFAULT_FONT } else { cur };
+        if !choices.iter().any(|c| c == shown) {
+            choices.insert(0, shown.to_string());
+        }
+        self.menu = None;
+        self.prompt = None;
+        self.finder = Some(crate::finder::Finder::choices(key, choices, shown));
+    }
+
+    /// Setting `key` was picked as `label` in its popup.
+    pub(super) fn pick_setting(&mut self, key: &str, label: &str) {
+        let v = if label == DEFAULT_FONT && key.ends_with("font_family") { "" } else { label };
+        self.font_preview = None;
+        self.settings_set(key, &settings::quote(v));
+    }
+
+    /// The picker's selection moved: try it out (themes and fonts) without saving.
+    pub(super) fn pick_preview(&mut self) {
+        let Some(f) = &self.finder else { return };
+        let (Some(key), Some(v)) = (f.pick, f.choice(f.nav.sel)) else { return };
+        match key {
+            "theme" => {
+                if let Ok(t) = crate::theme::load(v, &self.settings.colors) {
+                    crate::theme::set(t);
+                }
+            }
+            "font_family" | "ui_font_family" => {
+                let v = if v == DEFAULT_FONT { String::new() } else { v.to_string() };
+                self.font_preview = Some((key, v));
+            }
+            _ => return,
+        }
+        self.dirty = true;
+    }
+
+    /// The picker closed without a choice: back to the saved theme and fonts.
+    pub(super) fn pick_preview_end(&mut self) {
+        if let Ok(t) = crate::theme::load(&self.settings.theme, &self.settings.colors) {
+            crate::theme::set(t);
+        }
+        self.font_preview = None;
+        self.dirty = true;
+    }
+
+    /// The fonts to use: the settings, or what a font picker is trying out.
+    pub fn font_choice(&self) -> (&str, &str, f32) {
+        let s = &self.settings;
+        let (mut mono, mut ui) = (s.font_family.as_str(), s.ui_font_family.as_str());
+        match &self.font_preview {
+            Some(("font_family", v)) => mono = v,
+            Some((_, v)) => ui = v,
+            None => {}
+        }
+        (mono, ui, s.font_size)
     }
 
     /// Scroll so the selected setting is in view.
@@ -204,9 +314,17 @@ impl App {
         if input::named(k) == Some(NamedKey::Enter) {
             let i = self.panes.get(&id).and_then(|p| p.settings.as_ref()).and_then(|t| t.shown().get(t.sel).copied());
             if let Some(i) = i {
-                self.settings_flip(i);
+                self.settings_activate(i);
             }
             return;
+        }
+        // ←/→ change a number while the search field is empty.
+        if let Some(n @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) = input::named(k) {
+            let t = self.panes.get(&id).and_then(|p| p.settings.as_ref());
+            let i = t.filter(|t| t.query.is_empty()).and_then(|t| t.shown().get(t.sel).copied());
+            if let Some(i) = i.filter(|&i| matches!(FIELDS[i].kind, Kind::Number { .. })) {
+                return self.settings_step(i, if n == NamedKey::ArrowRight { 1.0 } else { -1.0 });
+            }
         }
         let Some(t) = self.settings_mut(id) else { return };
         let n = t.shown().len();
@@ -307,7 +425,18 @@ impl App {
         if let Some(t) = self.settings_mut(id) {
             t.sel = shown.iter().position(|&j| j == i).unwrap_or(0);
         }
-        self.settings_flip(i);
+        // A stepper's buttons step; elsewhere on its row only selects.
+        if let Kind::Number { .. } = FIELDS[i].kind {
+            let Some(&(_, row)) = g.items.iter().find(|(it, _)| *it == Item::Field(i)) else { return };
+            let (minus, plus) = stepper_buttons(self, g.control(self, row, &FIELDS[i].kind));
+            if minus.contains(x, y) {
+                self.settings_step(i, -1.0);
+            } else if plus.contains(x, y) {
+                self.settings_step(i, 1.0);
+            }
+            return;
+        }
+        self.settings_activate(i);
     }
 
     /// Wheel over a settings tab: `n` lines, positive = up.

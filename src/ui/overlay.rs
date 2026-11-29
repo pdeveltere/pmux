@@ -10,23 +10,29 @@ pub(super) fn finder(app: &App, p: &mut Painter) {
         R { x: r.x - app.px(2.0), y: r.y + app.px(4.0), w: r.w + app.px(4.0), h: r.h + app.px(4.0) },
         [0.0, 0.0, 0.0, 0.35],
     );
-    p.rect(r, BORDER);
-    p.rect(r.inset(b), MENU_BG);
+    p.rect(r, th().border);
+    p.rect(r.inset(b), th().menu_bg);
 
     let input = app.finder_input();
-    p.rect(R { y: input.y + input.h, h: b, ..input }, BORDER);
+    p.rect(R { y: input.y + input.h, h: b, ..input }, th().border);
     let pad = app.px(12.0);
     let ir = R { x: input.x + pad, w: input.w - 2.0 * pad, ..input };
+    let placeholder = match f.pick {
+        Some("theme") => "Select a theme…",
+        Some("font_family" | "ui_font_family") => "Select a font…",
+        Some(_) => "Select…",
+        None => "Search project files...",
+    };
     let tw = if f.query.is_empty() {
-        p.text("Search project files...", ir, 14.0, FAINT, false);
+        p.text(placeholder, ir, 14.0, th().faint, false);
         0.0
     } else {
-        p.text(&f.query, ir, 14.0, TEXT, false)
+        p.text(&f.query, ir, 14.0, th().text, false)
     };
     let ch = app.px(18.0);
     p.rect(
         R { x: ir.x + tw + app.px(1.0), y: input.y + ((input.h - ch) / 2.0).round(), w: app.px(1.5), h: ch },
-        ACCENT,
+        th().accent,
     );
 
     if f.matches.is_empty() {
@@ -38,28 +44,33 @@ pub(super) fn finder(app: &App, p: &mut Painter) {
             "No matches"
         };
         let row = app.finder_row(0);
-        p.text(msg, R { x: row.x + app.px(8.0), w: row.w - app.px(16.0), ..row }, 13.0, MUTED, false);
+        p.text(msg, R { x: row.x + app.px(8.0), w: row.w - app.px(16.0), ..row }, 13.0, th().muted, false);
         return;
     }
     for (k, i) in (f.nav.top..f.matches.len()).take(app.finder_rows()).enumerate() {
         let row = app.finder_row(k);
         if i == f.nav.sel {
-            p.rect(row, SELECT);
+            p.rect(row, th().select);
         } else if f.hover == Some(i) {
-            p.rect(row, HOVER);
+            p.rect(row, th().hover);
         }
         let m = &f.matches[i];
         let path = &f.files[m.file];
+        if f.pick.is_some() {
+            let tx = row.x + app.px(10.0);
+            highlighted(p, path, 0, &m.pos, R { x: tx, w: row.x + row.w - app.px(10.0) - tx, ..row }, 13.0, th().text);
+            continue;
+        }
         let (dir, name) = path.rsplit_once('/').map_or(("", path.as_str()), |(d, n)| (d, n));
         let name_at = path.chars().count() - name.chars().count();
         let ic = app.px(16.0);
-        p.icon(icons::files::for_name(name), R { x: row.x + app.px(8.0), w: ic, ..row }, MUTED);
+        p.icon(icons::files::for_name(name), R { x: row.x + app.px(8.0), w: ic, ..row }, th().muted);
         let tx = row.x + app.px(8.0) + ic + app.px(8.0);
         let end = row.x + row.w - app.px(8.0);
-        let nw = highlighted(p, name, name_at, &m.pos, R { x: tx, w: end - tx, ..row }, 13.0, TEXT);
+        let nw = highlighted(p, name, name_at, &m.pos, R { x: tx, w: end - tx, ..row }, 13.0, th().text);
         let dx = tx + nw + app.px(8.0);
         if !dir.is_empty() && dx < end {
-            highlighted(p, dir, 0, &m.pos, R { x: dx, w: end - dx, ..row }, 12.0, MUTED);
+            highlighted(p, dir, 0, &m.pos, R { x: dx, w: end - dx, ..row }, 12.0, th().muted);
         }
     }
 }
@@ -74,16 +85,19 @@ pub(super) fn menu(app: &App, p: &mut Painter) {
         R { x: r.x - app.px(1.0), y: r.y + app.px(2.0), w: r.w + app.px(2.0), h: r.h + app.px(2.0) },
         [0.0, 0.0, 0.0, 0.35],
     );
-    p.rect(r, BORDER);
+    p.rect(r, th().border);
     let b = app.hairline();
-    p.rect(r.inset(b), MENU_BG);
+    p.rect(r.inset(b), th().menu_bg);
     for (i, (ir, (label, a))) in app.menu_rects().into_iter().zip(&m.items).enumerate() {
         if matches!(a, Action::Sep) {
-            p.rect(R { x: ir.x + app.px(4.0), y: ir.y + (ir.h / 2.0).floor(), w: ir.w - app.px(8.0), h: b }, BORDER);
+            p.rect(
+                R { x: ir.x + app.px(4.0), y: ir.y + (ir.h / 2.0).floor(), w: ir.w - app.px(8.0), h: b },
+                th().border,
+            );
             continue;
         }
         if m.hover == Some(i) {
-            p.rect(ir, SELECT);
+            p.rect(ir, th().select);
         }
         let danger = matches!(a, Action::Delete(_));
         // A label's shortcut follows a double space ("Rename  F2"): drawn muted, flush right.
@@ -92,10 +106,10 @@ pub(super) fn menu(app: &App, p: &mut Painter) {
         if !key.is_empty() {
             let kw = p.measure(key, 12.0, false);
             let kx = ir.x + ir.w - pad - kw;
-            p.text(key, R { x: kx, w: kw + 1.0, ..ir }, 12.0, MUTED, false);
+            p.text(key, R { x: kx, w: kw + 1.0, ..ir }, 12.0, th().muted, false);
             text_w = kx - app.px(8.0) - (ir.x + pad);
         }
-        p.text(label, R { x: ir.x + pad, w: text_w, ..ir }, 13.0, if danger { DANGER } else { TEXT }, false);
+        p.text(label, R { x: ir.x + pad, w: text_w, ..ir }, 13.0, if danger { th().danger } else { th().text }, false);
     }
 }
 
@@ -114,24 +128,24 @@ pub(super) fn link_tooltip(app: &App, p: &mut Painter) {
         R { x: r.x - app.px(1.0), y: r.y + app.px(2.0), w: r.w + app.px(2.0), h: r.h + app.px(2.0) },
         [0.0, 0.0, 0.0, 0.35],
     );
-    p.rect(r, BORDER);
-    p.rect(r.inset(app.hairline()), MENU_BG);
+    p.rect(r, th().border);
+    p.rect(r.inset(app.hairline()), th().menu_bg);
     let row = |k: f32| R { x: r.x + pad, y: r.y + app.px(5.0) + k * line_h, w: r.w - 2.0 * pad + 1.0, h: line_h };
-    p.text(&title, row(0.0), 13.0, TEXT, false);
-    p.text("Symbolic Link", row(1.0), 12.0, MUTED, false);
+    p.text(&title, row(0.0), 13.0, th().text, false);
+    p.text("Symbolic Link", row(1.0), 12.0, th().muted, false);
 }
 
 pub(super) fn status(app: &App, p: &mut Painter) {
     let r = app.status_rect();
-    p.rect(r, SIDEBAR);
-    p.rect(R { h: app.hairline(), ..r }, BORDER);
+    p.rect(r, th().sidebar);
+    p.rect(R { h: app.hairline(), ..r }, th().border);
     let x = app.px(14.0);
     if let Some(pr) = app.prompt.as_ref().filter(|p| !p.inline) {
-        let lw = p.text(&format!("{}:", pr.label), R { x, ..r }, 12.0, ACCENT, true);
+        let lw = p.text(&format!("{}:", pr.label), R { x, ..r }, 12.0, th().accent, true);
         let ix = x + lw + app.px(8.0);
         prompt_caret(app, p, pr, ix, R { y: r.y + app.px(2.0), h: r.h - app.px(4.0), ..r }, 12.0, r.w);
-        p.text(&pr.input, R { x: ix, ..r }, 12.0, TEXT, false);
-        p.text_right("Enter confirm · Esc cancel · Tab complete", r.w - x, r, 12.0, FAINT, false);
+        p.text(&pr.input, R { x: ix, ..r }, 12.0, th().text, false);
+        p.text_right("Enter confirm · Esc cancel · Tab complete", r.w - x, r, 12.0, th().faint, false);
         return;
     }
     // Shortcut hints only when asked for (settings.toml); the prefix mode always says it's on.
@@ -176,14 +190,14 @@ pub(super) fn status(app: &App, p: &mut Painter) {
     let (mut fx, mut rx) = (x, r.w - x);
     for (panel, b) in app.panel_buttons() {
         if app.status_hover == Some(panel) {
-            p.rect(b, HOVER);
+            p.rect(b, th().hover);
         }
         let icon = match panel {
             Panel::Sidebar => &icons::PANEL_LEFT,
             Panel::Agents => &icons::BOT,
             Panel::Files => &icons::PANEL_RIGHT,
         };
-        p.icon(icon, b, if app.panel_shown(panel) { TEXT } else { FAINT });
+        p.icon(icon, b, if app.panel_shown(panel) { th().text } else { th().faint });
         if b.x > r.w / 2.0 {
             rx = rx.min(b.x - app.px(10.0));
         } else {
@@ -191,8 +205,9 @@ pub(super) fn status(app: &App, p: &mut Painter) {
         }
     }
     let rw = p.measure(right, 12.0, app.prefix);
-    let lw = p.text(app.flash_text().unwrap_or_default(), R { x: fx, w: rx - rw - x - fx, ..r }, 12.0, MUTED, false);
+    let lw =
+        p.text(app.flash_text().unwrap_or_default(), R { x: fx, w: rx - rw - x - fx, ..r }, 12.0, th().muted, false);
     if rx > rw + lw + x + fx {
-        p.text_right(right, rx, r, 12.0, if app.prefix { ACCENT } else { FAINT }, app.prefix);
+        p.text_right(right, rx, r, 12.0, if app.prefix { th().accent } else { th().faint }, app.prefix);
     }
 }

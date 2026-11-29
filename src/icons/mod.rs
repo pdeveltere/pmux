@@ -38,6 +38,11 @@ pub static BRANCH: Icon = Icon {
 pub static ARROW_UP_RIGHT: Icon =
     Icon { view: 16.0, layers: &[stroke("M4.5 11.5L11.5 4.5M4.5 4.5L11.5 4.5L11.5 11.5", 1.2)] };
 
+/// A dropdown's chevron (lucide chevron-down, ISC), and a stepper's − and +.
+pub static CHEVRON_DOWN: Icon = Icon { view: 24.0, layers: &[stroke("M6 9l6 6l6 -6", 1.5)] };
+pub static MINUS: Icon = Icon { view: 24.0, layers: &[stroke("M5 12h14", 1.5)] };
+pub static PLUS: Icon = Icon { view: 24.0, layers: &[stroke("M12 5v14M5 12h14", 1.5)] };
+
 /// Status bar panel toggles (lucide panel-left / bot / panel-right, ISC). Rounded rects written as arcs.
 const FRAME: &str = "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2z";
 pub static PANEL_LEFT: Icon = Icon { view: 24.0, layers: &[stroke(FRAME, 1.5), stroke("M9 3v18", 1.5)] };

@@ -64,6 +64,12 @@ pub(super) fn read_term(id: u32, mut r: File, shell: Option<i32>, stop: RawFd, t
 pub fn run(args: &[String]) -> i32 {
     let path = sock_path();
     let takeover = args.iter().any(|a| a == "--takeover");
+    // Colour queries are answered here while no window is open: use the user's theme.
+    if let Ok(s) = crate::settings::load() {
+        if let Ok(t) = crate::theme::load(&s.theme, &s.colors) {
+            crate::theme::set(t);
+        }
+    }
     let mut taken = None;
     if let Ok(s) = UnixStream::connect(&path) {
         if !takeover {

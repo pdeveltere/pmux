@@ -26,6 +26,7 @@ mod settings;
 mod syntax;
 mod term;
 mod text;
+mod theme;
 mod ui;
 mod util;
 mod watch;
@@ -52,6 +53,7 @@ usage:
   pmux new [cmd...]         open a pane next to this one (optionally run cmd)
   pmux new --tab [cmd...]   open a pane in a new tab of this worktree
   pmux open <file>          open a file in an editor tab of this worktree
+  pmux settings             open the settings tab (theme, fonts; keys in settings.toml)
   pmux status <state>       set my state: working|waiting|idle|done|error|clear
   pmux title <text>         set my title
   pmux ws new <dir>                    add a workspace (a folder)
@@ -97,8 +99,14 @@ impl Runner {
         let (Some(app), Some(gpu), Some(fonts)) = (self.app.as_mut(), self.gpu.as_mut(), self.fonts.as_mut()) else {
             return;
         };
+        let (mono, ui_font, size) = app.font_choice();
+        let missing = fonts.configure(mono, ui_font, size);
+        if !missing.is_empty() {
+            app.say(format!("font not installed: {}", missing.join(", ")));
+        }
         if let Some(z) = app.zoom.take() {
-            fonts.mono_pt = if z == 0 { text::MONO_PT } else { (fonts.mono_pt + z as f32).clamp(8.0, 32.0) };
+            let (lo, hi) = settings::FONT_SIZES;
+            fonts.mono_pt = if z == 0 { fonts.base_pt() } else { (fonts.mono_pt + z as f32).clamp(lo, hi) };
             fonts.reset();
         }
         app.cell_w = fonts.cell_w;
@@ -113,7 +121,7 @@ impl Runner {
         for u in fonts.uploads.drain(..) {
             gpu.upload(u.x, u.y, u.w, u.h, &u.rgba);
         }
-        let bg = ui::BG;
+        let bg = ui::bg();
         if !gpu.render(insts, [bg[0], bg[1], bg[2]]) {
             if let Some(w) = &self.window {
                 w.request_redraw();
@@ -148,8 +156,11 @@ impl ApplicationHandler<Ev> for Runner {
         let window = Arc::new(el.create_window(attrs).expect("window"));
         let scale = window.scale_factor() as f32;
         let size = window.inner_size();
-        let fonts = text::Fonts::new(scale);
+        let mut fonts = text::Fonts::new(scale);
         let mut app = App::new(self.proxy.clone(), self.socket.clone());
+        (app.mono_fonts, app.all_fonts) = fonts.families();
+        let (mono, ui_font, pt) = app.font_choice();
+        fonts.configure(mono, ui_font, pt);
         app.scale = scale;
         app.w = size.width as f32;
         app.h = size.height as f32;

@@ -19,6 +19,7 @@ impl App {
     /// ⌘P: open the popup on the current view's files; again while open moves down the list.
     pub(super) fn open_finder(&mut self) {
         let Some(root) = self.current.clone() else { return self.say("open a worktree first") };
+        self.finder_close();
         self.menu = None;
         self.prompt = None;
         self.finder = Some(Finder::loading(root.clone()));
@@ -41,10 +42,11 @@ impl App {
         let vis = self.finder_rows();
         let Some(f) = self.finder.as_mut() else { return };
         if let Some(d) = list::key_step(k, m, vis) {
-            return f.step(d, vis);
+            f.step(d, vis);
+            return self.pick_preview();
         }
         match input::named(k) {
-            Some(NamedKey::Escape) => return self.finder = None,
+            Some(NamedKey::Escape) => return self.finder_close(),
             Some(NamedKey::Enter) => {
                 let i = f.nav.sel;
                 return self.finder_open(i);
@@ -52,7 +54,10 @@ impl App {
             _ => {}
         }
         match field::key(&mut f.query, k, m) {
-            Edit::Changed => f.update(),
+            Edit::Changed => {
+                f.update();
+                self.pick_preview();
+            }
             Edit::Kept => {}
             Edit::Unhandled if m.super_key() => match ch.map(|c| c.to_ascii_lowercase()) {
                 Some('p') => f.step(1, vis),
@@ -76,10 +81,27 @@ impl App {
         }
     }
 
-    /// Open result `i` in an editor tab and close the popup.
+    /// Open result `i` in an editor tab and close the popup (a picker sets its setting).
     fn finder_open(&mut self, i: usize) {
-        let Some(p) = self.finder.take().and_then(|f| f.path(i)) else { return };
+        let Some(f) = self.finder.take() else { return };
+        if let Some(key) = f.pick {
+            if let Some(v) = f.choice(i) {
+                let v = v.to_string();
+                return self.pick_setting(key, &v);
+            }
+            // Nothing matched: back to what's saved.
+            return self.pick_preview_end();
+        }
+        let Some(p) = f.path(i) else { return };
         self.open_file(&p);
+    }
+
+    /// Close the popup without choosing; a picker's preview goes back to the saved setting.
+    pub(super) fn finder_close(&mut self) {
+        let picking = self.finder.take().is_some_and(|f| f.pick.is_some());
+        if picking {
+            self.pick_preview_end();
+        }
     }
 
     // ---- geometry ----
@@ -138,7 +160,7 @@ impl App {
     pub(super) fn finder_click(&mut self, b: MouseButton, x: f32, y: f32) {
         match self.finder_hit(x, y) {
             Some(i) if b == MouseButton::Left => self.finder_open(i),
-            _ if !self.finder_rect().contains(x, y) => self.finder = None,
+            _ if !self.finder_rect().contains(x, y) => self.finder_close(),
             _ => {}
         }
     }

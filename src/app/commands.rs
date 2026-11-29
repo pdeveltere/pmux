@@ -83,6 +83,10 @@ impl App {
                 Reply::ok("")
             }
             ["open", path] => self.api_open(me, path),
+            ["settings"] => {
+                self.open_settings();
+                Reply::ok("")
+            }
             ["new", rest @ ..] => {
                 let (tab, cmd) = match rest {
                     ["--tab", cmd @ ..] => (true, cmd),

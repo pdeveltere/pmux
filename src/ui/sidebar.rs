@@ -9,9 +9,9 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
     let plus = app.sidebar_plus();
     if plus.h > 0.0 {
         if app.plus_hover {
-            p.rect(plus, BAND_HOVER);
+            p.rect(plus, th().band_hover);
         }
-        p.text_centered("+", plus, 15.0, if app.plus_hover { TEXT } else { MUTED });
+        p.text_centered("+", plus, 15.0, if app.plus_hover { th().text } else { th().muted });
     }
     let rows = app.rows();
     let tree = app.sidebar_tree(rows.len());
@@ -36,7 +36,7 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
                     app.panes_in(&ws.path)
                 };
                 let open = !folded && !ws.projects.is_empty();
-                (ws.name.clone(), folder(open), TEXT, true, panes)
+                (ws.name.clone(), folder(open), th().text, true, panes)
             }
             Row::Proj(wi, pi) => {
                 let pr = &app.workspaces[wi].projects[pi];
@@ -52,28 +52,28 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
                 if !main_listed {
                     behind_of = Some(&pr.path);
                 }
-                (pr.name.clone(), folder(pr.has_linked() && !folded), TEXT, false, panes)
+                (pr.name.clone(), folder(pr.has_linked() && !folded), th().text, false, panes)
             }
             Row::Wt(wi, pi, ti) => {
                 let w = &app.workspaces[wi].projects[pi].worktrees.as_ref().expect("row has worktrees")[ti];
                 let panes = app.panes_in(&w.path);
                 behind_of = Some(&w.path);
                 let dim = panes.is_empty() || app.removing.contains(&w.path);
-                (w.branch.clone(), &icons::BRANCH, if dim { MUTED } else { TEXT }, false, panes)
+                (w.branch.clone(), &icons::BRANCH, if dim { th().muted } else { th().text }, false, panes)
             }
             // The name of a new project / worktree being typed: an edit field over the row, like a
             // new folder in Zed's project panel.
             Row::New(..) => {
                 let pr = app.prompt.as_ref().expect("a new row has its prompt");
                 let icon = if matches!(pr.kind, PromptKind::NewWorktree(_)) { &icons::BRANCH } else { &icons::FOLDER };
-                p.rect(t.bg, ACCENT);
-                p.rect(t.bg.inset(app.hairline()), SIDEBAR);
+                p.rect(t.bg, th().accent);
+                p.rect(t.bg.inset(app.hairline()), th().sidebar);
                 prompt_caret(app, p, pr, t.text_x, t.bg, 13.0, t.right);
                 return RowLook {
                     icon,
-                    icon_color: MUTED,
+                    icon_color: th().muted,
                     label: pr.input.clone(),
-                    label_color: TEXT,
+                    label_color: th().text,
                     bold: false,
                     label_end: t.right - app.px(4.0),
                 };
@@ -87,25 +87,25 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
         let st = panes.iter().filter_map(|id| app.panes[id].state()).filter(|s| *s != State::Idle).max();
         let dots_w = if st.is_some() { dd + gap } else { 0.0 };
         if let Some(st) = st {
-            p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, SIDEBAR);
+            p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, th().sidebar);
         }
         let mut label_end = t.right - dots_w - app.px(4.0);
         // Behind upstream: red ↓N, left of the dots.
         if let Some(n) = behind_of.and_then(|v| app.behind.get(v)) {
-            label_end = p.text_right(&format!("\u{2193}{n}"), label_end, r, 11.5, BEHIND, false) - app.px(6.0);
+            label_end = p.text_right(&format!("\u{2193}{n}"), label_end, r, 11.5, th().behind, false) - app.px(6.0);
         }
         // Being deleted in the background; it leaves the tree once git is done.
         if behind_of.is_some_and(|v| app.removing.contains(v)) {
-            label_end = p.text_right("deleting\u{2026}", label_end, r, 11.5, MUTED, false) - app.px(6.0);
+            label_end = p.text_right("deleting\u{2026}", label_end, r, 11.5, th().muted, false) - app.px(6.0);
         // Merged but not deleted yet (an agent is busy in it, or it has uncommitted files).
         } else if behind_of.is_some_and(|v| app.merged.contains_key(v)) {
-            label_end = p.text_right("merged", label_end, r, 11.5, MUTED, false) - app.px(6.0);
+            label_end = p.text_right("merged", label_end, r, 11.5, th().muted, false) - app.px(6.0);
         }
         RowLook {
             icon,
-            icon_color: if current { ACCENT } else { MUTED },
+            icon_color: if current { th().accent } else { th().muted },
             label,
-            label_color: if current { ACCENT } else { fg },
+            label_color: if current { th().accent } else { fg },
             bold: bold || current,
             label_end,
         }
@@ -114,13 +114,13 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
     // Reorder drag: the dragged row stays highlighted; a line marks where it lands.
     if let Some(d) = app.drag.as_ref().filter(|d| d.active) {
         if let Some(i) = rows.iter().position(|r| *r == d.row).filter(|i| tree.visible().contains(i)) {
-            p.rect(tree.row(d.row.level(), i).bg, DRAG_TINT);
+            p.rect(tree.row(d.row.level(), i).bg, th().drag_tint);
         }
         if let Some((_, b, lv)) = d.target {
-            let th = app.px(2.0);
-            let y = (tree.y(b) - th / 2.0).clamp(tree.area.y, tree.area.y + tree.area.h - th);
+            let thick = app.px(2.0);
+            let y = (tree.y(b) - thick / 2.0).clamp(tree.area.y, tree.area.y + tree.area.h - thick);
             let t = tree.row(lv, b);
-            p.rect(R { x: t.icon.x, y, w: t.bg.x + t.bg.w - t.icon.x, h: th }, ACCENT);
+            p.rect(R { x: t.icon.x, y, w: t.bg.x + t.bg.w - t.icon.x, h: thick }, th().accent);
         }
     }
     agents(app, p);
@@ -145,14 +145,14 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
         return;
     }
     let line = app.hairline();
-    p.rect(R { h: line, ..area }, BORDER);
+    p.rect(R { h: line, ..area }, th().border);
     let rows = app.agent_rows();
     let header = app.agents_header();
     panel_header(app, p, R { y: header.y + line, h: header.h - line, ..header }, "Agents", false);
     let tree = app.agents_tree(rows.len());
     if rows.is_empty() {
         let r = R { y: tree.area.y, h: tree.row_h(), ..tree.area };
-        p.text("No agents running", R { x: r.x + app.px(12.0), w: r.w - app.px(24.0), ..r }, 12.0, FAINT, false);
+        p.text("No agents running", R { x: r.x + app.px(12.0), w: r.w - app.px(24.0), ..r }, 12.0, th().faint, false);
         return;
     }
     let focused = app.focused();
@@ -167,7 +167,7 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
                 let hover = app.agents_hover == Some(i);
                 let w = p.text(g.label(), R { x: left, w: t.right - left, ..r }, 11.5, group_color(g), true);
                 let folded = app.agent_group_folded(g);
-                let c = if hover { TEXT } else { FAINT };
+                let c = if hover { th().text } else { th().faint };
                 p.text(
                     &if folded { format!("{n} hidden") } else { n.to_string() },
                     R { x: left + w + app.px(6.0), w: app.px(80.0), ..r },
@@ -186,9 +186,9 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
                 }
                 // State on the right. A done agent you're still looking at is Done, though idle.
                 let st = if g == Group::Done { State::Done } else { pn.state().unwrap_or(State::Idle) };
-                p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(SIDEBAR));
+                p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(th().sidebar));
                 let mut end = t.right - dd - app.px(8.0);
-                end = p.text_right(&ago(pn.since()), end, r, 11.0, FAINT, false) - app.px(8.0);
+                end = p.text_right(&ago(pn.since()), end, r, 11.0, th().faint, false) - app.px(8.0);
                 // "location · title": location is the project, or the branch of a linked worktree.
                 let (_, proj, wt) = app.names(&pn.view);
                 let place = if is_default_branch(&wt) || wt == proj { proj } else { wt };
@@ -198,13 +198,13 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
                     &place,
                     R { x: left, w: (end - left).max(0.0), ..r },
                     13.0,
-                    if dim { MUTED } else { TEXT },
+                    if dim { th().muted } else { th().text },
                     false,
                 );
                 let rest = agent_title(pn).unwrap_or_else(|| pn.kind().to_string());
                 let x = left + w + app.px(5.0);
                 if end > x {
-                    p.text(&format!("· {rest}"), R { x, w: end - x, ..r }, 13.0, FAINT, false);
+                    p.text(&format!("· {rest}"), R { x, w: end - x, ..r }, 13.0, th().faint, false);
                 }
             }
         }
@@ -239,7 +239,7 @@ pub(super) fn files(app: &App, p: &mut Painter) {
         |p, i, t| {
             let en = &e.entries[i];
             let git = e.git(&en.path);
-            let label_color = git.map_or(TEXT, git_color);
+            let label_color = git.map_or(th().text, git_color);
             // Symlinks: Zed's arrow at indicator size on the right, in the label's color.
             let mut label_end = t.right;
             if en.link.is_some() {
@@ -249,21 +249,21 @@ pub(super) fn files(app: &App, p: &mut Painter) {
             }
             // Being renamed: an edit field over the row, the icon following the typed name.
             if let Some(pr) = app.prompt.as_ref().filter(|_| app.renaming() == Some(en.path.as_path())) {
-                p.rect(t.bg, ACCENT);
-                p.rect(t.bg.inset(app.hairline()), SIDEBAR);
+                p.rect(t.bg, th().accent);
+                p.rect(t.bg.inset(app.hairline()), th().sidebar);
                 prompt_caret(app, p, pr, t.text_x, t.bg, 13.0, t.right);
                 return RowLook {
                     icon: if en.dir { folder(e.open.contains(&en.path)) } else { icons::files::for_name(&pr.input) },
-                    icon_color: MUTED,
+                    icon_color: th().muted,
                     label: pr.input.clone(),
-                    label_color: TEXT,
+                    label_color: th().text,
                     bold: false,
                     label_end: t.right - app.px(4.0),
                 };
             }
             RowLook {
                 icon: if en.dir { folder(e.open.contains(&en.path)) } else { icons::files::for_name(&en.name) },
-                icon_color: if git == Some(FileState::Ignored) { FAINT } else { MUTED },
+                icon_color: if git == Some(FileState::Ignored) { th().faint } else { th().muted },
                 label: en.name.clone(),
                 label_color,
                 bold: en.depth == 0,

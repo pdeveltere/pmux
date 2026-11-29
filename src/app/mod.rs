@@ -6,6 +6,7 @@
 mod adopt;
 mod agents;
 mod attention;
+mod bindings;
 mod commands;
 mod edit;
 mod explorer;
@@ -32,7 +33,7 @@ pub use edit::SEARCH_BAR_H;
 pub use layout::*;
 pub use model::*;
 pub use pane::{Pane, State};
-pub use settings_ui::{Item as SettingsItem, SettingsTab};
+pub use settings_ui::{stepper_buttons, Item as SettingsItem, SettingsTab, DEFAULT_FONT};
 
 use crate::api::Reply;
 use crate::files::Explorer;
@@ -196,6 +197,14 @@ pub struct App {
     pub settings: crate::settings::Settings,
     /// Why `settings.toml` can't be used, while it can't (then `settings` are the last good ones).
     pub settings_error: Option<String>,
+    /// Shortcuts from `settings` (`bindings`).
+    pub bindings: bindings::Bindings,
+    /// A font picker trying out a family: (setting key, family; empty = default).
+    pub font_preview: Option<(&'static str, String)>,
+    /// Monospace font families installed (for the font picker), set by the renderer.
+    pub mono_fonts: Vec<String>,
+    /// Every font family installed.
+    pub all_fonts: Vec<String>,
     /// The window has keyboard focus (you're looking at pmux).
     pub window_focused: bool,
     /// Bring the window to the front (a notification was clicked).
@@ -324,6 +333,10 @@ impl App {
             recent_files: Vec::new(),
             settings: Default::default(),
             settings_error: None,
+            bindings: Default::default(),
+            font_preview: None,
+            mono_fonts: vec![],
+            all_fonts: vec![],
             window_focused: true,
             raise: false,
             attention: Default::default(),
@@ -685,9 +698,25 @@ impl App {
     pub(super) fn reload_settings(&mut self) -> bool {
         match crate::settings::load() {
             Ok(s) => {
+                let (b, mut errs) = bindings::Bindings::new(&s);
+                self.bindings = b;
+                match crate::theme::load(&s.theme, &s.colors) {
+                    Ok(t) => crate::theme::set(t),
+                    Err(e) => {
+                        errs.insert(0, e);
+                        crate::theme::set(crate::theme::dark());
+                    }
+                }
                 self.settings = s;
-                self.settings_error = None;
                 self.dirty = true;
+                // Parts that can't be used are skipped; say what they were.
+                if errs.is_empty() {
+                    self.settings_error = None;
+                } else {
+                    let e = format!("settings.toml: {}", errs.join("; "));
+                    self.say(e.clone());
+                    self.settings_error = Some(e);
+                }
                 true
             }
             Err(e) => {

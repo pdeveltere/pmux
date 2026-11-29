@@ -32,6 +32,9 @@ pub struct Finder {
     /// The file list is still being read (`list` runs on a thread: `git ls-files` of a big repo
     /// takes a moment, and the popup shows at once).
     pub loading: bool,
+    /// Picking a value for this setting (`crate::settings`) instead of a file: `files` are the
+    /// choices, in order, unsorted and not cut off.
+    pub pick: Option<&'static str>,
 }
 
 impl Finder {
@@ -54,7 +57,26 @@ impl Finder {
             nav: Default::default(),
             hover: None,
             loading: true,
+            pick: None,
         }
+    }
+
+    /// A popup choosing a value of setting `key` among `choices`, with `current` selected.
+    pub fn choices(key: &'static str, choices: Vec<String>, current: &str) -> Self {
+        let mut f = Self::loading(PathBuf::new());
+        f.pick = Some(key);
+        f.files = choices;
+        f.loading = false;
+        f.update();
+        if let Some(i) = f.files.iter().position(|c| c == current) {
+            f.nav.sel = i;
+        }
+        f
+    }
+
+    /// The chosen value of a picker, at match `m`.
+    pub fn choice(&self, m: usize) -> Option<&str> {
+        Some(&self.files[self.matches.get(m)?.file])
     }
 
     /// The file list arrived: match the query typed so far against it.
@@ -85,7 +107,7 @@ impl Finder {
                 .iter()
                 .copied()
                 .chain(rest)
-                .take(MAX_RESULTS)
+                .take(if self.pick.is_some() { usize::MAX } else { MAX_RESULTS })
                 .map(|file| Match { file, pos: vec![], score: 0 })
                 .collect();
             return;
@@ -102,7 +124,9 @@ impl Finder {
                 .then_with(|| self.files[a.file].len().cmp(&self.files[b.file].len()))
                 .then_with(|| a.file.cmp(&b.file))
         });
-        m.truncate(MAX_RESULTS);
+        if self.pick.is_none() {
+            m.truncate(MAX_RESULTS);
+        }
         self.matches = m;
     }
 

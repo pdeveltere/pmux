@@ -261,10 +261,7 @@ impl App {
             ]
         } else {
             let parent = path.parent().map_or_else(|| e.root.clone(), Path::to_path_buf);
-            vec![
-                item("Open", Action::OpenFile(path.clone())),
-                item("New terminal here", Action::Terminal(parent)),
-            ]
+            vec![item("Open", Action::OpenFile(path.clone())), item("New terminal here", Action::Terminal(parent))]
         };
         items.push(sep());
         items.push(item("Copy path", Action::CopyPath(path.clone())));

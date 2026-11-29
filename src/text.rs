@@ -43,6 +43,11 @@ pub struct Fonts {
     swash: SwashCache,
     mono: String,
     ui: String,
+    /// The system's defaults, for empty settings and families that aren't installed.
+    default_mono: String,
+    default_ui: String,
+    /// The settings last applied: (terminal family, UI family, size); `configure` compares.
+    applied: (String, String, f32),
     pub scale: f32,
     pub mono_pt: f32,
     pub cell_w: f32,
@@ -86,11 +91,8 @@ const UI_SCALE: f32 = 16.0 * 0.875 / 13.0;
 impl Fonts {
     pub fn new(scale: f32) -> Self {
         let fs = FontSystem::new();
-        let mono = pick(
-            &fs,
-            &[".SF NS Mono", "SF Mono", "Menlo", "DejaVu Sans Mono", "Consolas", "Liberation Mono"],
-        )
-        .unwrap_or_else(|| "monospace".into());
+        let mono = pick(&fs, &[".SF NS Mono", "SF Mono", "Menlo", "DejaVu Sans Mono", "Consolas", "Liberation Mono"])
+            .unwrap_or_else(|| "monospace".into());
         let ui = pick(
             &fs,
             &[
@@ -108,6 +110,9 @@ impl Fonts {
         let mut f = Fonts {
             fs,
             swash: SwashCache::new(),
+            default_mono: mono.clone(),
+            default_ui: ui.clone(),
+            applied: (String::new(), String::new(), MONO_PT),
             mono,
             ui,
             scale,
@@ -143,6 +148,56 @@ impl Fonts {
         } else {
             Style::Normal
         })
+    }
+
+    /// Use these settings (empty family = the default), when they changed since last time:
+    /// the size resets any ⌘=/⌘- zoom. Returns families that aren't installed.
+    pub fn configure(&mut self, mono: &str, ui: &str, size: f32) -> Vec<String> {
+        if (self.applied.0.as_str(), self.applied.1.as_str(), self.applied.2) == (mono, ui, size) {
+            return vec![];
+        }
+        self.applied = (mono.to_string(), ui.to_string(), size);
+        let mut missing = vec![];
+        let mut resolve = |want: &str, default: &str| {
+            if want.is_empty() {
+                default.to_string()
+            } else if let Some(f) = pick(&self.fs, &[want]) {
+                f
+            } else {
+                missing.push(want.to_string());
+                default.to_string()
+            }
+        };
+        self.mono = resolve(mono, &self.default_mono.clone());
+        self.ui = resolve(ui, &self.default_ui.clone());
+        self.mono_pt = size;
+        self.reset();
+        missing
+    }
+
+    /// The terminal size the settings ask for (⌘0 goes back to it).
+    pub fn base_pt(&self) -> f32 {
+        self.applied.2
+    }
+
+    /// Installed font families: (monospaced, all), sorted, without hidden system ones.
+    pub fn families(&self) -> (Vec<String>, Vec<String>) {
+        let (mut mono, mut all) = (vec![], vec![]);
+        for f in self.fs.db().faces() {
+            let Some((name, _)) = f.families.first() else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
+            if f.monospaced {
+                mono.push(name.clone());
+            }
+            all.push(name.clone());
+        }
+        for v in [&mut mono, &mut all] {
+            v.sort_unstable_by_key(|n| n.to_lowercase());
+            v.dedup();
+        }
+        (mono, all)
     }
 
     /// Recompute cell metrics and drop every cache (scale or font size changed).
@@ -309,4 +364,3 @@ impl Fonts {
         false
     }
 }
-

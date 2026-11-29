@@ -1,4 +1,5 @@
 //! Keyboard: app shortcuts (⌘ and the C-a prefix), prompts, and routing keys to the focused part.
+use super::bindings::{chords_of, Chord, Cmd};
 use super::{App, Focus, Panel, Prompt, PromptKind};
 use crate::{config, input, platform};
 use alacritty_terminal::term::TermMode;
@@ -70,22 +71,32 @@ impl App {
             {
                 return;
             }
-            return self.cmd_key(k, ch);
+            if let Some(c) = self.bindings.key(&chords_of(k, m)) {
+                self.run(c, k);
+            }
+            return;
         }
         if self.prompt.is_some() {
             return self.prompt_key(k);
         }
-        let ctrl_a = m.control_key() && input::base_char(k, ModifiersState::empty()) == Some('a');
+        let chords = chords_of(k, m);
         if self.prefix {
+            // A modifier on its own doesn't end the prefix (Shift, for `|`).
+            let modifier =
+                matches!(input::named(k), Some(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super));
+            if chords.is_empty() || modifier {
+                return;
+            }
             self.prefix = false;
-            return self.prefix_key(k, ch, ctrl_a);
+            return self.prefix_key(k, &chords);
         }
-        if ctrl_a {
+        if self.bindings.is_prefix(&chords) {
             self.prefix = true;
             return;
         }
-        if m.control_key() && input::named(k) == Some(NamedKey::Tab) {
-            return self.select_tab(if m.shift_key() { -1 } else { 1 }, true);
+        // Shortcuts without ⌘ (ctrl-tab, or the user's own).
+        if let Some(c) = self.bindings.key(&chords) {
+            return self.run(c, k);
         }
         if self.focus == Focus::Files && self.explorer().is_some() {
             return self.files_key(k, ch);
@@ -114,71 +125,60 @@ impl App {
         }
     }
 
-    fn cmd_key(&mut self, k: &KeyEvent, ch: Option<char>) {
-        match (input::named(k), ch.map(|c| c.to_ascii_lowercase())) {
-            (_, Some('k')) => self.clear_focused(),
-            (_, Some('c')) => {
+    /// Run a shortcut's command. `k` is the key that ran it (for `send_prefix`).
+    fn run(&mut self, c: Cmd, k: &KeyEvent) {
+        match c {
+            Cmd::Clear => self.clear_focused(),
+            Cmd::Copy => {
                 if let Some(s) = self.term_selection_text() {
                     platform::clipboard_set(&s);
                 }
             }
-            (_, Some('p')) => self.open_finder(),
-            (_, Some(',')) => self.open_settings(),
-            (_, Some('f')) if self.mods.shift_key() => self.open_project_search(),
-            (_, Some('v')) => {
+            Cmd::Paste => {
                 if let Some(s) = platform::clipboard_get() {
                     self.on_paste(&s);
                 }
             }
-            (_, Some('d')) => self.split(),
-            (_, Some('t')) if self.mods.shift_key() => self.reopen_closed(),
-            (_, Some('t')) => self.new_tab(),
-            (_, Some('{')) => self.select_tab(-1, true),
-            (_, Some('}')) => self.select_tab(1, true),
-            (_, Some(c @ '1'..='9')) => self.select_tab(c as isize - '1' as isize, false),
-            (_, Some('w')) => self.close_focused(),
-            (_, Some('[')) => self.move_focus(-1),
-            (_, Some(']')) => self.move_focus(1),
-            (_, Some('b')) => self.toggle_panel(Panel::Sidebar),
-            (_, Some('a')) if self.mods.shift_key() => self.toggle_panel(Panel::Agents),
-            (_, Some('e')) if self.mods.shift_key() => self.toggle_files(),
-            (_, Some('e')) => self.toggle_sidebar_focus(),
-            (_, Some('n')) => self.next_attention(),
-            (_, Some('q')) => self.quit = true,
-            (_, Some('=' | '+')) => self.zoom = Some(1),
-            (_, Some('-')) => self.zoom = Some(-1),
-            (_, Some('0')) => self.zoom = Some(0),
-            (Some(NamedKey::ArrowDown), _) => self.step_view(1),
-            (Some(NamedKey::ArrowUp), _) => self.step_view(-1),
-            _ => {}
+            Cmd::GoToFile => self.open_finder(),
+            Cmd::Settings => self.open_settings(),
+            Cmd::FindInProject => self.open_project_search(),
+            Cmd::Split => self.split(),
+            Cmd::NewTab => self.new_tab(),
+            Cmd::ReopenTab => self.reopen_closed(),
+            Cmd::PrevTab => self.select_tab(-1, true),
+            Cmd::NextTab => self.select_tab(1, true),
+            Cmd::Tab(i) => self.select_tab(isize::from(i), false),
+            Cmd::Close => self.close_focused(),
+            Cmd::FocusPrev => self.move_focus(-1),
+            Cmd::FocusNext => self.move_focus(1),
+            Cmd::ToggleSidebar => self.toggle_panel(Panel::Sidebar),
+            Cmd::ToggleAgents => self.toggle_panel(Panel::Agents),
+            Cmd::ToggleFiles => self.toggle_files(),
+            Cmd::FocusSidebar => self.toggle_sidebar_focus(),
+            Cmd::NextAttention => self.next_attention(),
+            Cmd::Quit => self.quit = true,
+            Cmd::FontBigger => self.zoom = Some(1),
+            Cmd::FontSmaller => self.zoom = Some(-1),
+            Cmd::FontReset => self.zoom = Some(0),
+            Cmd::NextWorktree => self.step_view(1),
+            Cmd::PrevWorktree => self.step_view(-1),
+            Cmd::SendPrefix => {
+                if let Some(id) = self.focused() {
+                    let mode = self.panes[&id].vt.mode();
+                    let kitty = mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);
+                    let bytes = input::encode(k, self.mods, mode.contains(TermMode::APP_CURSOR), kitty);
+                    self.type_pane(id, &bytes);
+                }
+            }
+            Cmd::None => {}
         }
     }
 
-    /// The key after C-a (tmux style). C-a C-a sends a literal C-a.
-    fn prefix_key(&mut self, k: &KeyEvent, ch: Option<char>, ctrl_a: bool) {
-        if ctrl_a {
-            if let Some(id) = self.focused() {
-                self.type_pane(id, &[1]);
-            }
-            return;
-        }
-        match (input::named(k), ch) {
-            (_, Some('|' | '%' | '\\')) => self.split(),
-            (_, Some('t')) => self.new_tab(),
-            (_, Some(c @ '1'..='9')) => self.select_tab(c as isize - '1' as isize, false),
-            (Some(NamedKey::ArrowLeft), _) | (_, Some('h')) => self.move_focus(-1),
-            (Some(NamedKey::ArrowRight), _) | (_, Some('l')) => self.move_focus(1),
-            (_, Some('x')) => self.close_focused(),
-            (Some(NamedKey::Tab), _) | (_, Some('s')) => self.toggle_sidebar_focus(),
-            (_, Some('f')) => self.toggle_files(),
-            (_, Some('b')) => self.toggle_panel(Panel::Sidebar),
-            (_, Some('a')) => self.toggle_panel(Panel::Agents),
-            (Some(NamedKey::ArrowDown), _) | (_, Some('j')) => self.step_view(1),
-            (Some(NamedKey::ArrowUp), _) | (_, Some('k')) => self.step_view(-1),
-            (_, Some('n')) => self.next_attention(),
-            (_, Some('c')) => self.clear_focused(),
-            (_, Some('q')) => self.quit = true,
-            _ => {}
+    /// The key after the prefix (tmux style). The prefix again types the prefix key itself.
+    fn prefix_key(&mut self, k: &KeyEvent, chords: &[Chord]) {
+        let c = if self.bindings.is_prefix(chords) { Some(Cmd::SendPrefix) } else { self.bindings.prefix_key(chords) };
+        if let Some(c) = c {
+            self.run(c, k);
         }
     }
 

@@ -23,84 +23,21 @@ use overlay::{finder, link_tooltip, menu, status};
 use panes::{panes, tabs};
 use sidebar::{files, sidebar};
 
-type C = [f32; 4];
+use crate::theme::{rgb, Theme, C};
 
-const fn rgb(r: u8, g: u8, b: u8) -> C {
-    [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
+/// The theme in use (`crate::theme`).
+fn th() -> &'static Theme {
+    crate::theme::get()
 }
 
-pub const BG: C = rgb(0x1c, 0x1c, 0x20);
-const SIDEBAR: C = rgb(0x15, 0x15, 0x18);
-const HEADER_FOCUS: C = rgb(0x27, 0x2a, 0x33);
-/// Panel headers and the tab bar: a band a step lighter than the panel below.
-const BAND: C = rgb(0x22, 0x22, 0x28);
-/// Hover on the band (tabs, the + button).
-const BAND_HOVER: C = rgb(0x2a, 0x2a, 0x31);
-const BORDER: C = rgb(0x2c, 0x2c, 0x32);
-const TEXT: C = rgb(0xe4, 0xe4, 0xe7);
-const MUTED: C = rgb(0x8b, 0x8b, 0x94);
-const FAINT: C = rgb(0x5c, 0x5c, 0x66);
-const ACCENT: C = rgb(0x5b, 0x9b, 0xff);
-const HOVER: C = rgb(0x22, 0x22, 0x27);
-const SELECT: C = rgb(0x26, 0x33, 0x4a);
-/// Terminal selection: brighter than `SELECT`, so it shows over app backgrounds too.
-const SELECT_TERM: C = rgb(0x3a, 0x4d, 0x70);
-const MENU_BG: C = rgb(0x20, 0x20, 0x25);
-const DANGER: C = rgb(0xf0, 0x6a, 0x6a);
-/// ANSI red, as herdr colors its behind count.
-const BEHIND: C = rgb(0xe0, 0x6c, 0x75);
-const GUIDE: C = rgb(0x2e, 0x2e, 0x35);
-const GUIDE_ACTIVE: C = rgb(0x52, 0x52, 0x5e);
-/// ACCENT at 12% (premultiplied alpha).
-const DRAG_TINT: C = [0x5b as f32 / 255.0 * 0.12, 0x9b as f32 / 255.0 * 0.12, 0.12, 0.12];
-const CURSOR: C = rgb(0xd8, 0xd8, 0xd8);
-/// Editor: the cursor's line.
-const CURRENT_LINE: C = rgb(0x22, 0x22, 0x27);
-/// Editor: a search match, Zed One Dark's #74ade8 at 40% (premultiplied alpha).
-const MATCH: C = [0x74 as f32 / 255.0 * 0.4, 0xad as f32 / 255.0 * 0.4, 0xe8 as f32 / 255.0 * 0.4, 0.4];
-
-const ANSI: [(u8, u8, u8); 16] = [
-    (0x1c, 0x1c, 0x20),
-    (0xe0, 0x6c, 0x75),
-    (0x98, 0xc3, 0x79),
-    (0xe5, 0xc0, 0x7b),
-    (0x61, 0xaf, 0xef),
-    (0xc6, 0x78, 0xdd),
-    (0x56, 0xb6, 0xc2),
-    (0xc8, 0xc8, 0xcc),
-    (0x5c, 0x63, 0x70),
-    (0xf0, 0x7f, 0x88),
-    (0xb0, 0xd8, 0x8f),
-    (0xf0, 0xd0, 0x8f),
-    (0x7d, 0xc1, 0xff),
-    (0xd7, 0x92, 0xea),
-    (0x70, 0xcc, 0xd8),
-    (0xff, 0xff, 0xff),
-];
-
-/// Default palette entry for xterm color index `i` (0-255, plus alacritty's named extras).
+/// Terminal colour `i` when the app hasn't set it: the theme's.
 pub fn default_color(i: usize) -> Rgb {
-    let (r, g, b) = match i {
-        0..=15 => ANSI[i],
-        16..=231 => {
-            let n = i - 16;
-            let v = |x: usize| if x == 0 { 0 } else { (55 + 40 * x) as u8 };
-            (v(n / 36), v((n / 6) % 6), v(n % 6))
-        }
-        232..=255 => {
-            let v = (8 + 10 * (i - 232)) as u8;
-            (v, v, v)
-        }
-        _ if i == NamedColor::Background as usize => (0x1c, 0x1c, 0x20),
-        _ if i == NamedColor::Cursor as usize => (0xd8, 0xd8, 0xd8),
-        _ if i == NamedColor::DimForeground as usize => (0x9a, 0x9a, 0x9e),
-        _ if (NamedColor::DimBlack as usize..=NamedColor::DimWhite as usize).contains(&i) => {
-            let (r, g, b) = ANSI[i - NamedColor::DimBlack as usize];
-            ((u16::from(r) * 2 / 3) as u8, (u16::from(g) * 2 / 3) as u8, (u16::from(b) * 2 / 3) as u8)
-        }
-        _ => (0xdc, 0xdc, 0xde), // foreground, bright foreground
-    };
-    Rgb { r, g, b }
+    th().color(i)
+}
+
+/// The window's background, for the GPU clear colour.
+pub fn bg() -> C {
+    th().bg
 }
 
 fn to_c(c: Rgb) -> C {
@@ -112,7 +49,7 @@ fn state_color(s: State) -> C {
         State::Working => rgb(0xf5, 0xa5, 0x24),
         State::Waiting | State::Error => rgb(0xef, 0x5b, 0x5b),
         State::Done => rgb(0x4c, 0xc2, 0x6a),
-        State::Idle => MUTED,
+        State::Idle => th().muted,
     }
 }
 
@@ -129,9 +66,9 @@ fn git_color(g: FileState) -> C {
     match g {
         FileState::Modified => rgb(0xe5, 0xc0, 0x7b),
         FileState::Added => rgb(0x98, 0xc3, 0x79),
-        FileState::Deleted => BEHIND,
-        FileState::Conflict => DANGER,
-        FileState::Ignored => FAINT,
+        FileState::Deleted => th().behind,
+        FileState::Conflict => th().danger,
+        FileState::Ignored => th().faint,
     }
 }
 
@@ -288,8 +225,8 @@ pub fn frame(app: &App, fonts: &mut Fonts, bufs: &mut FrameBufs) {
 /// Panel background and its border on the side facing the panes.
 fn panel(app: &App, p: &mut Painter, r: R, border_right: bool) {
     let line = app.hairline();
-    p.rect(r, SIDEBAR);
-    p.rect(R { x: if border_right { r.x + r.w - line } else { r.x }, w: line, ..r }, BORDER);
+    p.rect(r, th().sidebar);
+    p.rect(R { x: if border_right { r.x + r.w - line } else { r.x }, w: line, ..r }, th().border);
 }
 
 /// Panel title header: a raised band with an uppercase, letter-spaced title and a bottom border
@@ -299,11 +236,11 @@ fn panel_header(app: &App, p: &mut Painter, r: R, title: &str, focused: bool) {
         return;
     }
     let line = app.hairline();
-    p.rect(R { h: r.h - line, ..r }, if focused { HEADER_FOCUS } else { BAND });
-    p.rect(R { y: r.y + r.h - line, h: line, ..r }, BORDER);
+    p.rect(R { h: r.h - line, ..r }, if focused { th().header_focus } else { th().band });
+    p.rect(R { y: r.y + r.h - line, h: line, ..r }, th().border);
     let pad = app.px(12.0);
     let (end, track) = (r.x + r.w - pad, app.px(1.2));
-    let color = if focused { TEXT } else { MUTED };
+    let color = if focused { th().text } else { th().muted };
     let mut x = r.x + pad;
     let mut buf = [0u8; 4];
     for ch in title.chars().flat_map(char::to_uppercase) {
@@ -320,13 +257,13 @@ fn field_text(app: &App, p: &mut Painter, f: R, text: &str, hint: &str, caret: O
     let tx = f.x + app.px(8.0);
     let tr = R { x: tx, w: f.w - app.px(16.0), ..f };
     let w = if text.is_empty() {
-        p.text(hint, tr, 13.0, FAINT, false).min(0.0)
+        p.text(hint, tr, 13.0, th().faint, false).min(0.0)
     } else {
-        p.text(text, tr, 13.0, TEXT, false)
+        p.text(text, tr, 13.0, th().text, false)
     };
     if let Some(inset) = caret {
         let x = (tx + w).min(f.x + f.w - app.px(6.0));
-        p.rect(R { x, y: f.y + inset, w: app.px(1.5), h: f.h - 2.0 * inset }, TEXT);
+        p.rect(R { x, y: f.y + inset, w: app.px(1.5), h: f.h - 2.0 * inset }, th().text);
     }
 }
 
@@ -334,11 +271,11 @@ fn field_text(app: &App, p: &mut Painter, f: R, text: &str, hint: &str, caret: O
 /// elsewhere), hovered.
 fn row_bg(selected: bool, current: bool, hover: bool) -> Option<C> {
     if selected {
-        Some(SELECT)
+        Some(th().select)
     } else if current {
-        Some(HEADER_FOCUS)
+        Some(th().header_focus)
     } else if hover {
-        Some(HOVER)
+        Some(th().hover)
     } else {
         None
     }
@@ -350,10 +287,10 @@ fn prompt_caret(app: &App, p: &mut Painter, pr: &Prompt, x: f32, r: R, pt: f32, 
     let (y, h) = (r.y + app.px(4.0), r.h - app.px(8.0));
     if let Some((a, b)) = pr.selection() {
         let (xa, xb) = (at(p, a), at(p, b));
-        p.rect(R { x: xa, y, w: xb - xa, h }, SELECT_TERM);
+        p.rect(R { x: xa, y, w: xb - xa, h }, th().select_term);
     }
     let cx = (at(p, pr.cursor) + app.px(if pr.cursor == 0 { 0.0 } else { 1.0 })).min(max_x - app.px(2.0));
-    p.rect(R { x: cx, y, w: app.px(1.5), h }, TEXT);
+    p.rect(R { x: cx, y, w: app.px(1.5), h }, th().text);
 }
 
 /// What a tree row shows. Folders show open/closed folder icons; there are no chevrons.
@@ -397,7 +334,10 @@ fn draw_tree(
         let y0 = (tree.y(start + 1) + app.px(2.0)).max(tree.area.y);
         let y1 = (tree.y(stop) - app.px(2.0)).min(tree.area.y + tree.area.h);
         if y1 > y0 {
-            p.rect(R { x, y: y0, w: app.hairline(), h: y1 - y0 }, if active(start) { GUIDE_ACTIVE } else { GUIDE });
+            p.rect(
+                R { x, y: y0, w: app.hairline(), h: y1 - y0 },
+                if active(start) { th().guide_active } else { th().guide },
+            );
         }
     };
     let mut stack: Vec<usize> = Vec::new();
@@ -429,7 +369,7 @@ fn agent_icon(app: &App, p: &mut Painter, pn: &Pane, x: f32, r: R) -> f32 {
     w + app.px(6.0)
 }
 
-/// Draw `s` from `r.x` with the chars at `hits` (char indices, offset by `from`) in ACCENT.
+/// Draw `s` from `r.x` with the chars at `hits` (char indices, offset by `from`) in th().accent.
 /// Returns the width drawn.
 fn highlighted(p: &mut Painter, s: &str, from: usize, hits: &[usize], r: R, pt: f32, color: C) -> f32 {
     let mut x = r.x;
@@ -441,7 +381,7 @@ fn highlighted(p: &mut Painter, s: &str, from: usize, hits: &[usize], r: R, pt: 
                 run,
                 R { x: *x, w: (r.x + r.w - *x).max(0.0), ..r },
                 pt,
-                if hit { ACCENT } else { color },
+                if hit { th().accent } else { color },
                 false,
             );
             run.clear();

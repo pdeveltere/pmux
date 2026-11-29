@@ -2,22 +2,63 @@
 //! (`app::settings_ui`), which writes the file; the file can also be edited by hand, and saving it
 //! applies the changes.
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// Colour theme, by name (`crate::theme`).
+    pub theme: String,
+    /// Single colours over the theme: `background`, `red`, `accent`, … (`theme::color_keys`).
+    pub colors: BTreeMap<String, String>,
+    /// Terminal and editor font family; empty = the system's monospace font.
+    pub font_family: String,
+    /// Terminal and editor font size, in points.
+    pub font_size: f32,
+    /// Font family of the sidebar, tabs and menus; empty = the system font.
+    pub ui_font_family: String,
     /// Keyboard shortcut hints on the right of the status bar.
     pub shortcut_hints: bool,
     /// macOS notifications when an agent needs you or finishes while you look elsewhere.
     pub notifications: bool,
+    /// The tmux-style prefix key.
+    pub prefix: String,
+    /// Shortcuts: chord (`cmd-d`) → command (`split`), or `none` to free the chord.
+    pub keys: BTreeMap<String, String>,
+    /// Keys after the prefix: `h` → `focus_prev`, …
+    pub prefix_keys: BTreeMap<String, String>,
 }
+
+pub const FONT_SIZE: f32 = 15.0;
+pub const FONT_SIZES: (f32, f32) = (8.0, 32.0);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { shortcut_hints: false, notifications: true }
+        Settings {
+            theme: crate::theme::DEFAULT.into(),
+            colors: BTreeMap::new(),
+            font_family: String::new(),
+            font_size: FONT_SIZE,
+            ui_font_family: String::new(),
+            shortcut_hints: false,
+            notifications: true,
+            prefix: "ctrl-a".into(),
+            keys: BTreeMap::new(),
+            prefix_keys: BTreeMap::new(),
+        }
     }
+}
+
+/// How a setting is shown and changed in the settings tab.
+pub enum Kind {
+    /// A switch.
+    Bool(fn(&Settings) -> bool),
+    /// A number with − and + buttons.
+    Number { get: fn(&Settings) -> f32, min: f32, max: f32, step: f32 },
+    /// One of a list of names (themes, fonts), picked from a popup.
+    Pick(fn(&Settings) -> &str),
 }
 
 /// One setting as the settings tab shows it.
@@ -28,24 +69,59 @@ pub struct Field {
     pub section: &'static str,
     pub title: &'static str,
     pub desc: &'static str,
-    pub get: fn(&Settings) -> bool,
+    pub kind: Kind,
 }
 
 /// Every setting, in the order the settings tab lists them (grouped by section).
 pub const FIELDS: &[Field] = &[
     Field {
+        key: "theme",
+        section: "Appearance",
+        title: "Theme",
+        desc: "Colours of terminals and the window. Ghostty themes work too.",
+        kind: Kind::Pick(|s| &s.theme),
+    },
+    Field {
+        key: "font_family",
+        section: "Appearance",
+        title: "Terminal Font",
+        desc: "Font of terminals and editors.",
+        kind: Kind::Pick(|s| &s.font_family),
+    },
+    Field {
+        key: "font_size",
+        section: "Appearance",
+        title: "Terminal Font Size",
+        desc: "In points. ⌘= and ⌘- change it for now; ⌘0 goes back to this.",
+        kind: Kind::Number { get: |s| s.font_size, min: FONT_SIZES.0, max: FONT_SIZES.1, step: 1.0 },
+    },
+    Field {
+        key: "ui_font_family",
+        section: "Appearance",
+        title: "UI Font",
+        desc: "Font of the sidebar, tabs and menus.",
+        kind: Kind::Pick(|s| &s.ui_font_family),
+    },
+    Field {
         key: "shortcut_hints",
         section: "Appearance",
         title: "Shortcut Hints",
         desc: "Show keyboard shortcut hints on the right of the status bar.",
-        get: |s| s.shortcut_hints,
+        kind: Kind::Bool(|s| s.shortcut_hints),
+    },
+    Field {
+        key: "prefix",
+        section: "Keyboard",
+        title: "Prefix Key",
+        desc: "Starts a tmux-style shortcut. Rebind any shortcut under [keys] in settings.toml.",
+        kind: Kind::Pick(|s| &s.prefix),
     },
     Field {
         key: "notifications",
         section: "Notifications",
         title: "Agent Notifications",
         desc: "Notify when an agent needs you or finishes while you look elsewhere.",
-        get: |s| s.notifications,
+        kind: Kind::Bool(|s| s.notifications),
     },
 ];
 
@@ -61,14 +137,47 @@ pub fn sections() -> Vec<&'static str> {
 }
 
 /// Written when the file doesn't exist yet: every setting, commented out at its default.
-const TEMPLATE: &str = "# pmux settings. Save to apply.
+const TEMPLATE: &str = r##"# pmux settings. Save to apply.
+
+# Colour theme: "pmux Dark", "pmux Light", "Catppuccin Mocha", "Tokyo Night", …, or any
+# Ghostty theme (from ~/.config/pmux/themes, ~/.config/ghostty/themes or Ghostty itself).
+# theme = "pmux Dark"
+
+# Terminal and editor font, and its size in points ("" = the system's monospace font).
+# font_family = ""
+# font_size = 15
+
+# Font of the sidebar, tabs and menus ("" = the system font).
+# ui_font_family = ""
 
 # Show keyboard shortcut hints in the status bar.
 # shortcut_hints = false
 
 # Notify when an agent needs you or finishes while you look elsewhere.
 # notifications = true
-";
+
+# The tmux-style prefix key.
+# prefix = "ctrl-a"
+
+# Single colours over the theme, as "#rrggbb": background, foreground, cursor, selection,
+# accent, black, red, green, yellow, blue, magenta, cyan, white, bright_black … bright_white.
+[colors]
+# background = "#1c1c20"
+
+# Shortcuts: "chord" = "command". Modifiers: cmd, ctrl, alt, shift. Keys: a letter, digit or
+# symbol, up, down, left, right, tab, enter, escape, backspace, space, f1 … f12.
+# "none" frees a chord. Commands: split, new_tab, reopen_tab, close, prev_tab, next_tab,
+# tab_1 … tab_9, focus_prev, focus_next, prev_worktree, next_worktree, next_attention,
+# toggle_sidebar, toggle_agents, toggle_files, focus_sidebar, go_to_file, find_in_project,
+# settings, clear, copy, paste, font_bigger, font_smaller, font_reset, quit.
+[keys]
+# "cmd-d" = "split"
+# "cmd-shift-d" = "none"
+
+# Keys after the prefix: the same commands, plus send_prefix.
+[prefix_keys]
+# "v" = "split"
+"##;
 
 pub fn path() -> PathBuf {
     crate::config::home().join(".config/pmux/settings.toml")
@@ -95,6 +204,11 @@ pub fn ensure() -> PathBuf {
         let _ = fs::write(&p, TEMPLATE);
     }
     p
+}
+
+/// A string as a TOML value (quoted and escaped).
+pub fn quote(s: &str) -> String {
+    toml::Value::String(s.into()).to_string()
 }
 
 /// Set `key = value` in the settings file, keeping its comments and other lines: the key's line
@@ -143,7 +257,6 @@ mod tests {
 
     #[test]
     fn with_value_replaces_the_key_or_its_commented_default() {
-        assert_eq!(with_value(TEMPLATE, "notifications", "false").lines().last(), Some("notifications = false"));
         let once = with_value(TEMPLATE, "shortcut_hints", "true");
         assert!(once.contains("\nshortcut_hints = true\n"));
         assert!(once.contains("# Show keyboard shortcut hints"));
@@ -155,13 +268,37 @@ mod tests {
             with_value("notifications_x = 1\n", "notifications", "true"),
             "notifications_x = 1\nnotifications = true\n"
         );
+        // A key that isn't in the file goes before the first table.
+        let t = with_value("a = 1\n[keys]\n", "notifications", "false");
+        assert_eq!(t, "a = 1\nnotifications = false\n[keys]\n");
+    }
+
+    #[test]
+    fn template_parses_to_the_defaults() {
+        let s = parse(TEMPLATE).unwrap();
+        assert_eq!(s.theme, Settings::default().theme);
+        assert!(s.keys.is_empty() && s.colors.is_empty() && s.prefix_keys.is_empty());
+        let w = with_value(TEMPLATE, "font_size", "18");
+        assert!(parse(&w).is_ok_and(|s| s.font_size == 18.0));
+        let w = with_value(TEMPLATE, "theme", &quote("Nord"));
+        assert!(parse(&w).is_ok_and(|s| s.theme == "Nord"));
     }
 
     #[test]
     fn every_field_round_trips() {
+        let d = Settings::default();
         for f in FIELDS {
-            let v = !(f.get)(&Settings::default());
-            assert!(parse(&format!("{} = {v}", f.key)).is_ok_and(|p| (f.get)(&p) == v), "{}", f.key);
+            let ok = match f.kind {
+                Kind::Bool(get) => {
+                    let v = !get(&d);
+                    parse(&format!("{} = {v}", f.key)).is_ok_and(|s| get(&s) == v)
+                }
+                Kind::Number { get, max, .. } => parse(&format!("{} = {max}", f.key)).is_ok_and(|s| get(&s) == max),
+                Kind::Pick(get) => {
+                    parse(&format!("{} = {}", f.key, quote("x \"y\""))).is_ok_and(|s| get(&s) == "x \"y\"")
+                }
+            };
+            assert!(ok, "{}", f.key);
         }
     }
 }

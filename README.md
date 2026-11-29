@@ -44,9 +44,15 @@ pmux read <pane> [n]      last n lines of a pane's screen
 pmux send <pane> <text>   type text + Enter into a pane
 pmux new [cmd...]         open a pane next to this one
 pmux status <state>       set my state: working|waiting|idle|done|error|clear
+pmux settings             open the settings tab (theme, fonts, prefix key)
 pmux guide                how agents should use pmux
 pmux help                 everything else, plus key bindings
 ```
+
+Settings live in `~/.config/pmux/settings.toml` (⌘, opens them). Themes: pmux Dark and Light, a few
+well-known palettes, and any Ghostty theme file in `~/.config/pmux/themes`, `~/.config/ghostty/themes` or
+Ghostty itself; `[colors]` overrides single colours. `[keys]` and `[prefix_keys]` rebind shortcuts (the file
+lists every command).
 
 Run `pmux integration install claude` to let Claude Code report its session, so it resumes after restarts.
 
