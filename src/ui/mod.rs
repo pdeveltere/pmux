@@ -105,10 +105,15 @@ impl Painter<'_> {
 
     /// Draw text from `r.x`, vertically centered in `r`, clipped with an ellipsis at `r.w`. Returns width drawn.
     pub fn text(&mut self, s: &str, r: R, pt: f32, color: C, bold: bool) -> f32 {
+        self.text_in(s, r, pt, color, bold, false)
+    }
+
+    /// `text` in the terminal font (`mono`) or the UI font.
+    fn text_in(&mut self, s: &str, r: R, pt: f32, color: C, bold: bool, mono: bool) -> f32 {
         if r.w <= 0.0 || s.is_empty() {
             return 0.0;
         }
-        let sh = self.fonts.ui(s, pt, bold, false);
+        let sh = self.fonts.ui(s, pt, bold, mono);
         let lh = self.fonts.line_h(pt);
         let base = (r.y + ((r.h - lh) / 2.0).round() + sh.ascent.round()).round();
         let x = r.x.round();

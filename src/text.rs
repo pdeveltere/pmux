@@ -75,6 +75,17 @@ pub struct Fonts {
     pub overflowed: bool,
 }
 
+/// Whether the font's 'i', 'M' and 'W' have the same advance (a fixed-width font).
+fn fixed_width(data: &[u8], index: u32) -> bool {
+    let Some(f) = swash::FontRef::from_index(data, index as usize) else { return false };
+    let (cmap, m) = (f.charmap(), f.glyph_metrics(&[]));
+    let w = |c| Some(cmap.map(c)).filter(|g| *g != 0).map(|g| m.advance_width(g));
+    match (w('i'), w('M'), w('W')) {
+        (Some(a), Some(b), Some(c)) => a > 0.0 && a == b && b == c,
+        _ => false,
+    }
+}
+
 fn pick(fs: &FontSystem, names: &[&str]) -> Option<String> {
     let db = fs.db();
     names
@@ -181,22 +192,25 @@ impl Fonts {
     }
 
     /// Installed font families: (monospaced, all), sorted, without hidden system ones.
+    /// A family is monospaced when its regular face says so, or (since many fixed-width fonts,
+    /// Monaco and Courier among them, don't set the flag) when 'i', 'M' and 'W' are as wide.
     pub fn families(&self) -> (Vec<String>, Vec<String>) {
-        let (mut mono, mut all) = (vec![], vec![]);
-        for f in self.fs.db().faces() {
+        let db = self.fs.db();
+        let mut seen: HashMap<&str, bool> = HashMap::new();
+        for f in db.faces() {
             let Some((name, _)) = f.families.first() else { continue };
-            if name.starts_with('.') {
+            if name.starts_with('.') || seen.get(name.as_str()) == Some(&true) {
                 continue;
             }
-            if f.monospaced {
-                mono.push(name.clone());
-            }
-            all.push(name.clone());
+            let mono = f.monospaced
+                || (f.weight == cosmic_text::fontdb::Weight::NORMAL
+                    && f.style == cosmic_text::fontdb::Style::Normal
+                    && db.with_face_data(f.id, fixed_width).unwrap_or(false));
+            *seen.entry(name.as_str()).or_default() |= mono;
         }
-        for v in [&mut mono, &mut all] {
-            v.sort_unstable_by_key(|n| n.to_lowercase());
-            v.dedup();
-        }
+        let mut all: Vec<String> = seen.keys().map(|n| (*n).to_string()).collect();
+        all.sort_unstable_by_key(|n| n.to_lowercase());
+        let mono = all.iter().filter(|n| seen[n.as_str()]).cloned().collect();
         (mono, all)
     }
 

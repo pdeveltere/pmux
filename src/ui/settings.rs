@@ -66,7 +66,10 @@ pub(super) fn settings(app: &App, p: &mut Painter, t: &SettingsTab, body: R, foc
                 let sw = g.control(app, r, &fd.kind);
                 let tw = (sw.x - r.x - app.px(16.0)).max(0.0);
                 p.text(fd.title, R { y: r.y + app.px(12.0), h: app.px(20.0), w: tw, ..r }, 13.0, th().text, false);
-                p.text(fd.desc, R { y: r.y + app.px(32.0), h: app.px(18.0), w: tw, ..r }, 12.0, th().muted, false);
+                // The terminal font's row is written in that font, so trying one out shows here too.
+                let mono = fd.key == "font_family";
+                let dr = R { y: r.y + app.px(32.0), h: app.px(18.0), w: tw, ..r };
+                p.text_in(fd.desc, dr, 12.0, th().muted, false, mono);
                 match fd.kind {
                     Kind::Bool(get) => switch(app, p, sw, get(&app.settings)),
                     Kind::Number { get, min, max, .. } => {
@@ -75,7 +78,7 @@ pub(super) fn settings(app: &App, p: &mut Painter, t: &SettingsTab, body: R, foc
                     }
                     Kind::Pick(get) => {
                         let v = get(&app.settings);
-                        dropdown(app, p, sw, if v.is_empty() { DEFAULT_FONT } else { v });
+                        dropdown(app, p, sw, if v.is_empty() { DEFAULT_FONT } else { v }, mono);
                     }
                 }
                 let next_is_field = matches!(g.items.get(k + 1), Some((Item::Field(_), _)));
@@ -122,12 +125,12 @@ fn stepper(app: &App, p: &mut Painter, r: R, value: &str, down: bool, up: bool) 
 }
 
 /// The current choice and a chevron: opens the picker.
-fn dropdown(app: &App, p: &mut Painter, r: R, value: &str) {
+fn dropdown(app: &App, p: &mut Painter, r: R, value: &str, mono: bool) {
     control_box(app, p, r);
     let ic = app.px(14.0);
     let pad = app.px(10.0);
     let chev = R { x: r.x + r.w - pad - ic, w: ic, ..r };
     p.icon(&icons::CHEVRON_DOWN, chev, th().muted);
     let tr = R { x: r.x + pad, w: (chev.x - r.x - 2.0 * pad).max(0.0), ..r };
-    p.text(value, tr, 13.0, th().text, false);
+    p.text_in(value, tr, 13.0, th().text, false, mono);
 }
