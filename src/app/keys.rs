@@ -1,6 +1,6 @@
 //! Keyboard: app shortcuts (⌘ and the C-a prefix), prompts, and routing keys to the focused part.
 use super::{App, Focus, Panel, Prompt, PromptKind};
-use crate::{config, field, input, platform};
+use crate::{config, input, platform};
 use alacritty_terminal::term::TermMode;
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{ModifiersState, NamedKey};
@@ -11,8 +11,7 @@ impl App {
             return self.finder_paste(s);
         }
         if let Some(p) = &mut self.prompt {
-            field::paste(&mut p.input, s.trim());
-            return;
+            return p.insert(s.trim());
         }
         if self.has_focused_editor() {
             return self.editor_paste(s);
@@ -54,13 +53,15 @@ impl App {
         {
             return self.trash_selected();
         }
+        // ⌘ editing keys in a prompt: ⌘⌫, ⌘←/→, ⌘A/C/X/V. Other ⌘ shortcuts still work.
+        if m.super_key()
+            && self.prompt.is_some()
+            && (input::named(k).is_some_and(|n| n != NamedKey::Escape && n != NamedKey::Tab)
+                || matches!(ch_lower(k), Some('a' | 'c' | 'x' | 'v')))
+        {
+            return self.prompt_key(k);
+        }
         if m.super_key() {
-            // ⌘⌫ / ⌘C edit a prompt's input; its other ⌘ keys are the app's.
-            if let Some(p) = &mut self.prompt {
-                if field::key(&mut p.input, k, m) != field::Edit::Unhandled {
-                    return;
-                }
-            }
             if self.prompt.is_none()
                 && (self.editor_cmd_key(k, ch)
                     || self.search_cmd_key(k)
@@ -183,11 +184,22 @@ impl App {
 
     fn prompt_key(&mut self, k: &KeyEvent) {
         let Some(mut p) = self.prompt.take() else { return };
+        let m = self.mods;
         match input::named(k) {
             Some(NamedKey::Escape) => return self.end_inline(&p),
             Some(NamedKey::Enter) => {
                 self.end_inline(&p);
                 return self.submit(p);
+            }
+            Some(NamedKey::Backspace) => p.backspace(m.alt_key(), m.super_key() || m.control_key()),
+            Some(NamedKey::Delete) => p.delete(),
+            Some(n @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) => {
+                let to = p.step(n == NamedKey::ArrowRight, m.alt_key(), m.super_key(), m.shift_key());
+                p.move_to(to, m.shift_key());
+            }
+            Some(n @ (NamedKey::Home | NamedKey::End | NamedKey::ArrowUp | NamedKey::ArrowDown)) => {
+                let end = matches!(n, NamedKey::End | NamedKey::ArrowDown);
+                p.move_to(if end { p.input.len() } else { 0 }, m.shift_key());
             }
             Some(NamedKey::Tab) => {
                 match &p.kind {
@@ -197,15 +209,45 @@ impl App {
                             let root =
                                 format!("{}/", self.workspaces[w].path.display().to_string().trim_end_matches('/'));
                             let done = complete_dir(&format!("{root}{}", p.input));
-                            p.input = done.strip_prefix(&root).map_or_else(|| p.input.clone(), str::to_string);
+                            p.set(done.strip_prefix(&root).map_or_else(|| p.input.clone(), str::to_string));
                         }
                     }
-                    PromptKind::AddProject(_) | PromptKind::NewWorkspace => p.input = complete_dir(&p.input),
-                    PromptKind::NewWorktree(_) => {}
+                    PromptKind::AddProject(_) | PromptKind::NewWorkspace => p.set(complete_dir(&p.input)),
+                    PromptKind::NewWorktree(_) | PromptKind::Rename(_) => {}
                 }
             }
+            _ if m.super_key() => match ch_lower(k) {
+                Some('a') => {
+                    p.anchor = Some(0);
+                    p.cursor = p.input.len();
+                }
+                Some('c' | 'x') => {
+                    if let Some((a, b)) = p.selection() {
+                        platform::clipboard_set(&p.input[a..b]);
+                        if ch_lower(k) == Some('x') {
+                            p.backspace(false, false);
+                        }
+                    }
+                }
+                Some('v') => {
+                    if let Some(s) = platform::clipboard_get() {
+                        p.insert(s.trim());
+                    }
+                }
+                _ => {}
+            },
+            _ if m.control_key() => match ch_lower(k) {
+                Some('a') => p.move_to(0, false),
+                Some('e') => p.move_to(p.input.len(), false),
+                _ => {}
+            },
             _ => {
-                field::key(&mut p.input, k, self.mods);
+                if let Some(t) = &k.text {
+                    let t: String = t.chars().filter(|c| !c.is_control()).collect();
+                    if !t.is_empty() {
+                        p.insert(&t);
+                    }
+                }
             }
         }
         self.prompt = Some(p);
@@ -224,12 +266,18 @@ impl App {
             },
             PromptKind::NewWorkspace => self.add_workspace(input).map(|name| format!("added workspace {name}")),
             PromptKind::NewWorktree(proj) => return self.add_worktree(&proj, input),
+            PromptKind::Rename(path) => return self.rename_file(&path, input),
         };
         match r {
             Ok(m) if m.is_empty() => {}
             Ok(m) | Err(m) => self.say(m),
         }
     }
+}
+
+/// The key's character without modifiers, lowercased (for ⌘/⌃ shortcuts).
+fn ch_lower(k: &KeyEvent) -> Option<char> {
+    input::base_char(k, ModifiersState::empty()).map(|c| c.to_ascii_lowercase())
 }
 
 /// Tab completion of a directory path: extend to the longest common prefix of matching folders.

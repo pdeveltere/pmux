@@ -41,6 +41,15 @@ pub(super) fn tabs(app: &App, p: &mut Painter) {
             x += agent_icon(app, p, pn, x, r);
         }
         let mut right = if hover || shown { close.x - app.px(4.0) } else { r.x + r.w - app.px(10.0) };
+        // The most urgent state of the tab's panes, just left of the × (where it stays when the × is
+        // hidden). Idle panes, like plain shells, show none, as in the workspaces tree.
+        if let Some(st) = t.panes.iter().filter_map(|id| app.panes.get(id)?.state()).filter(|s| *s != State::Idle).max()
+        {
+            let d = app.px(7.0);
+            let cx = close.x - app.px(4.0) - d / 2.0;
+            p.state_mark(cx, r.y + r.h / 2.0, d, st, if shown { BG } else { BAND });
+            right = cx - d / 2.0 - app.px(6.0);
+        }
         // Split tab: pane count at the right end.
         if t.panes.len() > 1 {
             let n = t.panes.len().to_string();
@@ -333,6 +342,9 @@ fn editor(app: &App, p: &mut Painter, ed: &crate::editor::Editor, body: R, focus
         let none = !s.query.is_empty() && s.matches.is_empty();
         search_bar(app, p, &s.query, s.case, focus && s.focused, none, &count, bar);
     }
+    if let (Some(bar), Some(lang)) = (g.offer, app.shown_offer(ed)) {
+        offer_bar(app, p, lang, bar);
+    }
     // Bar cursor; hidden when the pane or the find bar has the keyboard (as in Zed).
     let cx = ed.x_of(ed.cur);
     if focus && !finding && ed.cur.line >= ed.top && cx >= ed.left && cx <= ed.left + g.cols {
@@ -340,6 +352,28 @@ fn editor(app: &App, p: &mut Painter, ed: &crate::editor::Editor, body: R, focus
         if y < body.y + body.h {
             p.rect(R { x: g.text.x + (cx - ed.left) as f32 * cw, y, w: app.px(2.0), h: ch }, ACCENT);
         }
+    }
+}
+
+/// The offer to install a file's language: "Highlight Rust files?  [Install] [Not now]".
+fn offer_bar(app: &App, p: &mut Painter, lang: &crate::languages::Entry, bar: R) {
+    let line = app.hairline();
+    p.rect(bar, SIDEBAR);
+    p.rect(R { y: bar.y + bar.h - line, h: line, ..bar }, BORDER);
+    let (install, later) = app.offer_buttons(bar);
+    let busy = app.lang_installing.contains(lang.name.as_str());
+    let msg = if busy {
+        format!("Installing {} highlighting…", lang.title)
+    } else {
+        format!("Highlight {} files? pmux can install its grammar.", lang.title)
+    };
+    let pad = app.px(12.0);
+    p.text(&msg, R { x: bar.x + pad, w: (install.x - bar.x - 2.0 * pad).max(0.0), ..bar }, 13.0, MUTED, false);
+    if !busy {
+        p.rect(install, ACCENT);
+        p.text_centered("Install", install, 12.0, BG);
+        p.outline(later, line, BORDER);
+        p.text_centered("Not now", later, 12.0, MUTED);
     }
 }
 

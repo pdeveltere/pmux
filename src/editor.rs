@@ -84,6 +84,8 @@ pub struct Editor {
     save_armed: bool,
     /// Tree-sitter language, if we have one for this file.
     pub lang: Option<&'static str>,
+    /// A language pmux could install for this file (offered above the text), when it has none.
+    pub offer: Option<&'static crate::languages::Entry>,
     /// Highlight spans per line, as of `hl_version`. Computed off the UI thread (`highlight_job`);
     /// until a fresh result lands, edits shift these by whole lines so colors stay put.
     pub hl: Vec<Vec<crate::syntax::Span>>,
@@ -162,6 +164,7 @@ impl Editor {
         let crlf = text.contains("\r\n");
         let lines = split_lines(text);
         let lang = crate::syntax::lang_for(&path);
+        let offer = if lang.is_none() { crate::languages::offer_for(&path) } else { None };
         let saved_copy = lines.clone();
         Editor {
             path,
@@ -183,6 +186,7 @@ impl Editor {
             disk: None,
             save_armed: false,
             lang,
+            offer,
             hl: vec![],
             version: 1,
             hl_version: 0,
@@ -203,6 +207,14 @@ impl Editor {
         };
         self.hl_busy = true;
         Some((self.version, lang, self.lines.join("\n")))
+    }
+
+    /// The installed languages changed: pick this file's language again and re-highlight (a
+    /// markdown file's code fences may have gained one too).
+    pub fn relang(&mut self) {
+        self.lang = crate::syntax::lang_for(&self.path);
+        self.offer = if self.lang.is_none() { crate::languages::offer_for(&self.path) } else { None };
+        self.version += 1;
     }
 
     /// A background highlight of `version` finished.

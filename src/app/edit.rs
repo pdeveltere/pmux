@@ -11,11 +11,15 @@ use winit::keyboard::{ModifiersState, NamedKey};
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Height of the find bar, in logical pixels.
 pub const SEARCH_BAR_H: f32 = 38.0;
+/// Height of the "install this language" bar, in logical pixels.
+pub const OFFER_BAR_H: f32 = 34.0;
 
 /// Where an editor's parts go inside its pane body.
 pub struct EditorGeom {
     /// The find bar across the top, when open.
     pub bar: Option<R>,
+    /// The offer to install the file's language, below the find bar.
+    pub offer: Option<R>,
     /// Line numbers, right-aligned.
     pub gutter: R,
     /// The text grid.
@@ -26,18 +30,84 @@ pub struct EditorGeom {
 
 impl App {
     pub fn editor_geom(&self, body: R, ed: &Editor) -> EditorGeom {
-        let bar = ed.search.as_ref().map(|_| R { h: self.px(SEARCH_BAR_H).min(body.h), ..body });
-        let body = match bar {
-            Some(b) => R { y: body.y + b.h, h: (body.h - b.h).max(0.0), ..body },
-            None => body,
+        let mut body = body;
+        let mut take = |h: f32| {
+            let r = R { h: h.min(body.h), ..body };
+            body = R { y: body.y + r.h, h: (body.h - r.h).max(0.0), ..body };
+            r
         };
+        let bar = ed.search.as_ref().map(|_| take(self.px(SEARCH_BAR_H)));
+        let offer = self.shown_offer(ed).map(|_| take(self.px(OFFER_BAR_H)));
         let digits = ed.lines.len().max(100).to_string().len() as f32;
         let gw = ((digits + 3.0) * self.cell_w).round();
         let gutter = R { w: gw.min(body.w), ..body };
         let text = R { x: body.x + gutter.w, w: (body.w - gutter.w).max(0.0), ..body };
         let rows = ((text.h / self.cell_h).floor() as usize).max(1);
         let cols = ((text.w / self.cell_w).floor() as usize).max(1);
-        EditorGeom { bar, gutter, text, rows, cols }
+        EditorGeom { bar, offer, gutter, text, rows, cols }
+    }
+
+    /// The language an editor offers to install, unless dismissed.
+    pub fn shown_offer(&self, ed: &Editor) -> Option<&'static crate::languages::Entry> {
+        ed.offer.filter(|e| !self.lang_declined.contains(e.name.as_str()))
+    }
+
+    /// The offer bar's buttons: (Install, Not now).
+    pub fn offer_buttons(&self, bar: R) -> (R, R) {
+        let (pad, gap, h) = (self.px(8.0), self.px(6.0), (bar.h - self.px(12.0)).max(0.0));
+        let y = bar.y + ((bar.h - h) / 2.0).round();
+        let later = R { x: bar.x + bar.w - pad - self.px(72.0), y, w: self.px(72.0), h };
+        let install = R { x: later.x - gap - self.px(64.0), y, w: self.px(64.0), h };
+        (install, later)
+    }
+
+    /// A click on an editor's offer bar: install the language, or stop offering it.
+    fn offer_press(&mut self, bar: R, lang: &'static crate::languages::Entry, x: f32, y: f32) {
+        let (install, later) = self.offer_buttons(bar);
+        if later.contains(x, y) {
+            self.lang_declined.insert(lang.name.as_str());
+        } else if install.contains(x, y) {
+            self.install_language(lang);
+        }
+        self.dirty = true;
+    }
+
+    /// Install a registry language in the background (`Ev::LanguageInstalled` when done).
+    pub(super) fn install_language(&mut self, lang: &'static crate::languages::Entry) {
+        let name = lang.name.as_str();
+        if !self.lang_installing.insert(name) {
+            return;
+        }
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let r = crate::languages::install(&[name]);
+            let _ = tx.send_event(super::Ev::LanguageInstalled(name, r));
+        });
+    }
+
+    pub(super) fn language_installed(&mut self, name: &'static str, r: Result<Vec<String>, String>) {
+        self.lang_installing.remove(name);
+        match r {
+            Ok(_) => {
+                let langs = &crate::languages::registry().languages;
+                let title = langs.iter().find(|e| e.name == name).map_or(name, |e| e.title.as_str());
+                self.say(format!("Installed {title} highlighting"));
+            }
+            Err(e) => self.say(e),
+        }
+        self.languages_changed();
+    }
+
+    /// The installed languages changed: every editor picks its language again.
+    pub(super) fn languages_changed(&mut self) {
+        let ids: Vec<u32> = self.panes.iter().filter(|(_, p)| p.editor.is_some()).map(|(id, _)| *id).collect();
+        for id in ids {
+            if let Some(ed) = self.panes.get_mut(&id).and_then(|p| p.editor.as_mut()) {
+                ed.relang();
+            }
+            self.highlight(id);
+        }
+        self.dirty = true;
     }
 
     /// Open `p` in an editor tab of the current view, or show the tab that already has it.
@@ -287,6 +357,14 @@ impl App {
 
     /// Left press in an editor: place the cursor, shift extends, double-click selects a word.
     pub(super) fn editor_press(&mut self, id: u32, x: f32, y: f32) {
+        let offer = self.layout().into_iter().find(|p| p.id == id).and_then(|pr| {
+            let ed = self.panes.get(&id)?.editor.as_ref()?;
+            let bar = self.editor_geom(pr.body, ed).offer?;
+            Some((bar, self.shown_offer(ed)?)).filter(|(b, _)| b.contains(x, y))
+        });
+        if let Some((bar, lang)) = offer {
+            return self.offer_press(bar, lang, x, y);
+        }
         // A click on the find bar gives it the keyboard; one on the text takes it back.
         let on_bar = self.layout().into_iter().find(|p| p.id == id).and_then(|pr| {
             let ed = self.panes.get(&id)?.editor.as_ref()?;

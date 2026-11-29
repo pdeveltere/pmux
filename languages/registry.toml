@@ -1,0 +1,203 @@
+# Languages pmux can install (`pmux language install <name>`, or the offer in an editor).
+#
+# Each is a tree-sitter grammar built from `repo` (a GitHub `owner/name`) at tag `rev`, its C sources
+# in `path` (default: the repo root), packed with its highlight queries by `pmux language pack` and
+# published as release `release` of this repo. pmux only installs packs whose SHA-256 is pinned in
+# `hashes.toml`, so changing anything here means: bump `release`, `pmux language pack`, publish,
+# commit the new hashes.
+#
+# Queries are paths in the repo, or `<other language>:<path>` for one in that language's repo
+# (TypeScript highlights build on JavaScript's). They're concatenated in order: earlier patterns win.
+
+release = "languages-1"
+
+[[language]]
+name = "rust"
+title = "Rust"
+repo = "tree-sitter/tree-sitter-rust"
+rev = "v0.24.2"
+extensions = ["rs"]
+aliases = ["rs"]
+highlights = ["queries/highlights.scm"]
+injections = ["queries/injections.scm"]
+
+[[language]]
+name = "javascript"
+title = "JavaScript"
+repo = "tree-sitter/tree-sitter-javascript"
+rev = "v0.25.0"
+extensions = ["js", "mjs", "cjs", "jsx"]
+aliases = ["js", "jsx"]
+highlights = ["queries/highlights-jsx.scm", "queries/highlights.scm"]
+injections = ["queries/injections.scm"]
+
+[[language]]
+name = "typescript"
+title = "TypeScript"
+repo = "tree-sitter/tree-sitter-typescript"
+rev = "v0.23.2"
+path = "typescript"
+extensions = ["ts", "mts", "cts"]
+aliases = ["ts"]
+highlights = ["queries/highlights.scm", "javascript:queries/highlights.scm"]
+
+[[language]]
+name = "tsx"
+title = "TSX"
+repo = "tree-sitter/tree-sitter-typescript"
+rev = "v0.23.2"
+path = "tsx"
+extensions = ["tsx"]
+highlights = ["javascript:queries/highlights-jsx.scm", "queries/highlights.scm", "javascript:queries/highlights.scm"]
+
+[[language]]
+name = "bash"
+title = "Shell"
+repo = "tree-sitter/tree-sitter-bash"
+rev = "v0.25.1"
+extensions = ["sh", "bash", "zsh"]
+filenames = [".bashrc", ".bash_profile", ".zshrc", ".zprofile", ".zshenv", ".profile", ".envrc"]
+aliases = ["sh", "shell", "zsh", "console"]
+highlights = ["queries/highlights.scm"]
+
+[[language]]
+name = "markdown"
+title = "Markdown"
+repo = "tree-sitter-grammars/tree-sitter-markdown"
+rev = "v0.5.4"
+path = "tree-sitter-markdown"
+extensions = ["md", "markdown"]
+aliases = ["md"]
+highlights = ["tree-sitter-markdown/queries/highlights.scm"]
+injections = ["tree-sitter-markdown/queries/injections.scm"]
+requires = ["markdown_inline"]
+
+# Markdown's inline syntax (emphasis, links, code spans): only reached through markdown's injections.
+[[language]]
+name = "markdown_inline"
+title = "Markdown (inline)"
+repo = "tree-sitter-grammars/tree-sitter-markdown"
+rev = "v0.5.4"
+path = "tree-sitter-markdown-inline"
+highlights = ["tree-sitter-markdown-inline/queries/highlights.scm"]
+injections = ["tree-sitter-markdown-inline/queries/injections.scm"]
+
+[[language]]
+name = "python"
+title = "Python"
+repo = "tree-sitter/tree-sitter-python"
+rev = "v0.25.0"
+extensions = ["py", "pyi", "pyw"]
+filenames = ["SConstruct", "SConscript"]
+aliases = ["py", "python3"]
+highlights = ["queries/highlights.scm"]
+
+[[language]]
+name = "go"
+title = "Go"
+repo = "tree-sitter/tree-sitter-go"
+rev = "v0.25.0"
+extensions = ["go"]
+aliases = ["golang"]
+highlights = ["queries/highlights.scm"]
+
+[[language]]
+name = "c"
+title = "C"
+repo = "tree-sitter/tree-sitter-c"
+rev = "v0.24.2"
+extensions = ["c", "h"]
+highlights = ["queries/highlights.scm"]
+
+[[language]]
+name = "cpp"
+title = "C++"
+repo = "tree-sitter/tree-sitter-cpp"
+rev = "v0.23.4"
+extensions = ["cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "ipp", "tpp"]
+aliases = ["c++", "cxx"]
+highlights = ["queries/highlights.scm", "c:queries/highlights.scm"]
+injections = ["queries/injections.scm"]
+
+[[language]]
+name = "html"
+title = "HTML"
+repo = "tree-sitter/tree-sitter-html"
+rev = "v0.23.2"
+extensions = ["html", "htm", "xhtml"]
+highlights = ["queries/highlights.scm"]
+injections = ["queries/injections.scm"]
+
+[[language]]
+name = "css"
+title = "CSS"
+repo = "tree-sitter/tree-sitter-css"
+rev = "v0.25.0"
+extensions = ["css"]
+highlights = ["queries/highlights.scm"]
+
+[[language]]
+name = "yaml"
+title = "YAML"
+repo = "tree-sitter-grammars/tree-sitter-yaml"
+rev = "v0.7.2"
+extensions = ["yaml", "yml"]
+filenames = [".clang-format", ".clangd"]
+aliases = ["yml"]
+highlights = ["queries/highlights.scm"]
+
+[[language]]
+name = "java"
+title = "Java"
+repo = "tree-sitter/tree-sitter-java"
+rev = "v0.23.5"
+extensions = ["java"]
+highlights = ["queries/highlights.scm"]
+
+[[language]]
+name = "ruby"
+title = "Ruby"
+repo = "tree-sitter/tree-sitter-ruby"
+rev = "v0.23.1"
+extensions = ["rb", "rake", "gemspec", "ru"]
+filenames = ["Gemfile", "Rakefile", "Podfile", "Brewfile", "Vagrantfile"]
+aliases = ["rb"]
+highlights = ["queries/highlights.scm"]
+
+[[language]]
+name = "lua"
+title = "Lua"
+repo = "tree-sitter-grammars/tree-sitter-lua"
+rev = "v0.5.0"
+extensions = ["lua"]
+highlights = ["queries/highlights.scm"]
+injections = ["queries/injections.scm"]
+
+[[language]]
+name = "c_sharp"
+title = "C#"
+repo = "tree-sitter/tree-sitter-c-sharp"
+rev = "v0.24.0"
+extensions = ["cs", "csx"]
+aliases = ["csharp", "cs", "c#"]
+highlights = ["queries/highlights.scm"]
+
+[[language]]
+name = "php"
+title = "PHP"
+repo = "tree-sitter/tree-sitter-php"
+rev = "v0.25.2"
+path = "php"
+extensions = ["php", "phtml"]
+highlights = ["queries/highlights.scm"]
+injections = ["queries/injections.scm"]
+
+[[language]]
+name = "make"
+title = "Makefile"
+repo = "tree-sitter-grammars/tree-sitter-make"
+rev = "v1.1.1"
+extensions = ["mk", "mak"]
+filenames = ["Makefile", "makefile", "GNUmakefile"]
+aliases = ["makefile"]
+highlights = ["queries/highlights.scm"]

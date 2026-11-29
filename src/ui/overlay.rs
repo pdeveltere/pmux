@@ -126,8 +126,8 @@ pub(super) fn status(app: &App, p: &mut Painter) {
     if let Some(pr) = app.prompt.as_ref().filter(|p| !p.inline) {
         let lw = p.text(&format!("{}:", pr.label), R { x, ..r }, 12.0, ACCENT, true);
         let ix = x + lw + app.px(8.0);
-        let iw = p.text(&pr.input, R { x: ix, ..r }, 12.0, TEXT, false);
-        p.rect(R { x: ix + iw + app.px(1.0), y: r.y + app.px(6.0), w: app.px(1.5), h: r.h - app.px(12.0) }, TEXT);
+        prompt_caret(app, p, pr, ix, R { y: r.y + app.px(2.0), h: r.h - app.px(4.0), ..r }, 12.0, r.w);
+        p.text(&pr.input, R { x: ix, ..r }, 12.0, TEXT, false);
         p.text_right("Enter confirm · Esc cancel · Tab complete", r.w - x, r, 12.0, FAINT, false);
         return;
     }
@@ -136,6 +136,8 @@ pub(super) fn status(app: &App, p: &mut Painter) {
     let right = if let Some(pr) = inline {
         if matches!(pr.kind, PromptKind::AddProject(_)) {
             "Enter create · Esc cancel · Tab complete"
+        } else if matches!(pr.kind, PromptKind::Rename(_)) {
+            "Enter rename · Esc cancel"
         } else {
             "Enter create · Esc cancel"
         }
@@ -163,7 +165,7 @@ pub(super) fn status(app: &App, p: &mut Painter) {
                 "type to search · ↑↓ select · Enter switch · Tab next section · ⌘W close"
             }
             Focus::Panes if editing => "⌘F find · ⌘S save · ⌘Z undo · ⌘⇧Z redo · ⌘X/C line or selection · ⌘[ ] indent · ⌘W close · ⌘T terminal tab",
-            Focus::Files => "Enter open · ←→ fold · right-click for actions · Esc back · ⌘⇧E hide",
+            Focus::Files => "Enter open · ←→ fold · F2/r rename · right-click for actions · Esc back · ⌘⇧E hide",
             Focus::Sidebar => "Enter open · right-click for actions · a add project · w worktree · W workspace · x delete",
             Focus::Panes => "⌘P go to file · ⌘⇧F find in project · ⌘T tab · ⌘⇧[ ] tabs · ⌘D split · ⌘[ ] focus · ⌘K clear · ⌘E sidebar · ⌘B ⌘⇧A ⌘⇧E panels · ⌘↑↓ worktree · C-a prefix",
         }

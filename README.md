@@ -50,12 +50,25 @@ pmux help                 everything else, plus key bindings
 
 Run `pmux integration install claude` to let Claude Code report its session, so it resumes after restarts.
 
+### Syntax highlighting
+
+pmux ships only JSON and TOML highlighting. Other languages are installed on demand: open a file and
+click **Install** in the bar above it, or use the command line:
+
+```
+pmux language ls                    installed and installable languages
+pmux language install rust python   prebuilt grammars (checked against hashes pinned in pmux)
+pmux language add <owner/repo|dir>  build any tree-sitter grammar from source (needs a C compiler)
+```
+
+They live in `~/.pmux/languages/<name>/`. The list is `languages/registry.toml`.
+
 ## Credits
 
-- Fonts: [Lilex](https://github.com/mishamyrt/Lilex) (OFL) and [IBM Plex Sans](https://github.com/IBM/plex)
-  (OFL); licenses in `assets/fonts/`.
 - File icons are generated from [Zed](https://github.com/zed-industries/zed)'s file icon set
   (`tools/zed_icons.py`).
+- Syntax highlighting: [tree-sitter](https://github.com/tree-sitter/tree-sitter) grammars and their
+  highlight queries (MIT), from the repos listed in `languages/registry.toml`.
 - Ideas from c11, cmux, tmux and Herdr.
 
 ## License

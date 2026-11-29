@@ -303,6 +303,7 @@ impl App {
             PromptKind::AddProject(ws) => self.ws_index(ws).map(Row::Ws),
             PromptKind::NewWorktree(proj) => self.proj_index(proj).map(|(w, p)| Row::Proj(w, p)),
             PromptKind::NewWorkspace => None,
+            PromptKind::Rename(_) => return,
         };
         match parent {
             Some(r) => self.select_row(r),

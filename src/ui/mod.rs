@@ -7,7 +7,7 @@ mod settings;
 mod sidebar;
 
 use crate::app::{
-    ago, is_default_branch, proj_key, subtree_end, ws_key, Action, AgentRow, App, Focus, Group, Pane, Panel,
+    ago, is_default_branch, proj_key, subtree_end, ws_key, Action, AgentRow, App, Focus, Group, Pane, Panel, Prompt,
     PromptKind, Row, State, TabHit, Tree, TreeRow, R,
 };
 use crate::git::FileState;
@@ -107,21 +107,21 @@ fn to_c(c: Rgb) -> C {
     rgb(c.r, c.g, c.b)
 }
 
-fn state_color(s: Option<State>) -> C {
+fn state_color(s: State) -> C {
     match s {
-        Some(State::Working) => rgb(0xf5, 0xa5, 0x24),
-        Some(State::Waiting | State::Error) => rgb(0xef, 0x5b, 0x5b),
-        Some(State::Idle | State::Done) => rgb(0x4c, 0xc2, 0x6a),
-        None => FAINT,
+        State::Working => rgb(0xf5, 0xa5, 0x24),
+        State::Waiting | State::Error => rgb(0xef, 0x5b, 0x5b),
+        State::Done => rgb(0x4c, 0xc2, 0x6a),
+        State::Idle => MUTED,
     }
 }
 
 fn group_color(g: Group) -> C {
     match g {
-        Group::NeedsYou => state_color(Some(State::Waiting)),
-        Group::Done => state_color(Some(State::Done)),
-        Group::Working => state_color(Some(State::Working)),
-        Group::Idle => MUTED,
+        Group::NeedsYou => state_color(State::Waiting),
+        Group::Done => state_color(State::Done),
+        Group::Working => state_color(State::Working),
+        Group::Idle => state_color(State::Idle),
     }
 }
 
@@ -241,6 +241,25 @@ impl Painter<'_> {
         self.out.push(Inst { rect: [x, y, d, d], uv: [0.0; 4], color, misc: [RECT, d / 2.0, 0.0, 0.0] });
     }
 
+    /// A pane's state, `d` across, centred on (cx, cy). The shape tells states apart without their
+    /// color: a dot, a ring when idle (cut out of `bg`), a square on error, so it doesn't read as
+    /// waiting.
+    fn state_mark(&mut self, cx: f32, cy: f32, d: f32, s: State, bg: C) {
+        let color = state_color(s);
+        match s {
+            State::Error => {
+                let w = (d * 0.9).round();
+                let (x, y) = ((cx - w / 2.0).round(), (cy - w / 2.0).round());
+                self.round_rect(R { x, y, w, h: w }, (w * 0.2).round(), color);
+            }
+            State::Idle => {
+                self.dot(cx, cy, d, color);
+                self.dot(cx, cy, d - 2.0 * (d / 4.5).round().max(1.0), bg);
+            }
+            _ => self.dot(cx, cy, d, color),
+        }
+    }
+
     /// A 1px outline inside `r`.
     fn outline(&mut self, r: R, t: f32, color: C) {
         self.rect(R { h: t, ..r }, color);
@@ -323,6 +342,18 @@ fn row_bg(selected: bool, current: bool, hover: bool) -> Option<C> {
     } else {
         None
     }
+}
+
+/// A prompt's selection and caret, for its text drawn at `x` in `r` (`pt`, regular weight).
+fn prompt_caret(app: &App, p: &mut Painter, pr: &Prompt, x: f32, r: R, pt: f32, max_x: f32) {
+    let at = |p: &mut Painter, i: usize| (x + p.measure(&pr.input[..i], pt, false)).min(max_x);
+    let (y, h) = (r.y + app.px(4.0), r.h - app.px(8.0));
+    if let Some((a, b)) = pr.selection() {
+        let (xa, xb) = (at(p, a), at(p, b));
+        p.rect(R { x: xa, y, w: xb - xa, h }, SELECT_TERM);
+    }
+    let cx = (at(p, pr.cursor) + app.px(if pr.cursor == 0 { 0.0 } else { 1.0 })).min(max_x - app.px(2.0));
+    p.rect(R { x: cx, y, w: app.px(1.5), h }, TEXT);
 }
 
 /// What a tree row shows. Folders show open/closed folder icons; there are no chevrons.

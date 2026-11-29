@@ -68,8 +68,7 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
                 let icon = if matches!(pr.kind, PromptKind::NewWorktree(_)) { &icons::BRANCH } else { &icons::FOLDER };
                 p.rect(t.bg, ACCENT);
                 p.rect(t.bg.inset(app.hairline()), SIDEBAR);
-                let cx = (t.text_x + p.measure(&pr.input, 13.0, false) + app.px(1.0)).min(t.right - app.px(2.0));
-                p.rect(R { x: cx, y: t.bg.y + app.px(4.0), w: app.px(1.5), h: t.bg.h - app.px(8.0) }, TEXT);
+                prompt_caret(app, p, pr, t.text_x, t.bg, 13.0, t.right);
                 return RowLook {
                     icon,
                     icon_color: MUTED,
@@ -88,7 +87,7 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
         let st = panes.iter().filter_map(|id| app.panes[id].state()).filter(|s| *s != State::Idle).max();
         let dots_w = if st.is_some() { dd + gap } else { 0.0 };
         if let Some(st) = st {
-            p.dot(t.right - dd / 2.0, r.y + r.h / 2.0, dd, state_color(Some(st)));
+            p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, SIDEBAR);
         }
         let mut label_end = t.right - dots_w - app.px(4.0);
         // Behind upstream: red ↓N, left of the dots.
@@ -185,12 +184,9 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
                 if let Some(c) = bg {
                     p.rect(r, c);
                 }
-                // Status on the right: a ring when idle, else a dot in the group's color.
-                let (cx, cy) = (t.right - dd / 2.0, r.y + r.h / 2.0);
-                p.dot(cx, cy, dd, group_color(g));
-                if g == Group::Idle {
-                    p.dot(cx, cy, dd - 2.0 * app.px(1.5), bg.unwrap_or(SIDEBAR));
-                }
+                // State on the right. A done agent you're still looking at is Done, though idle.
+                let st = if g == Group::Done { State::Done } else { pn.state().unwrap_or(State::Idle) };
+                p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(SIDEBAR));
                 let mut end = t.right - dd - app.px(8.0);
                 end = p.text_right(&ago(pn.since()), end, r, 11.0, FAINT, false) - app.px(8.0);
                 // "location · title": location is the project, or the branch of a linked worktree.
@@ -250,6 +246,20 @@ pub(super) fn files(app: &App, p: &mut Painter) {
                 let r = app.files_link_icon(t);
                 p.icon_pt(&icons::ARROW_UP_RIGHT, r, label_color, crate::app::LINK_PT);
                 label_end = r.x - app.px(4.0);
+            }
+            // Being renamed: an edit field over the row, the icon following the typed name.
+            if let Some(pr) = app.prompt.as_ref().filter(|_| app.renaming() == Some(en.path.as_path())) {
+                p.rect(t.bg, ACCENT);
+                p.rect(t.bg.inset(app.hairline()), SIDEBAR);
+                prompt_caret(app, p, pr, t.text_x, t.bg, 13.0, t.right);
+                return RowLook {
+                    icon: if en.dir { folder(e.open.contains(&en.path)) } else { icons::files::for_name(&pr.input) },
+                    icon_color: MUTED,
+                    label: pr.input.clone(),
+                    label_color: TEXT,
+                    bold: false,
+                    label_end: t.right - app.px(4.0),
+                };
             }
             RowLook {
                 icon: if en.dir { folder(e.open.contains(&en.path)) } else { icons::files::for_name(&en.name) },
