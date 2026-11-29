@@ -1,7 +1,7 @@
 //! The settings tab (⌘,), laid out like Zed's settings editor: search and sections on the left,
 //! the settings with their switches on the right.
 use super::*;
-use crate::app::{stepper_buttons, DEFAULT_FONT};
+use crate::app::{default_font, stepper_buttons};
 use crate::app::{SettingsItem as Item, SettingsTab};
 use crate::settings::{Kind, FIELDS};
 
@@ -78,7 +78,7 @@ pub(super) fn settings(app: &App, p: &mut Painter, t: &SettingsTab, body: R, foc
                     }
                     Kind::Pick(get) => {
                         let v = get(&app.settings);
-                        dropdown(app, p, sw, if v.is_empty() { DEFAULT_FONT } else { v }, mono);
+                        dropdown(app, p, sw, if v.is_empty() { default_font(fd.key) } else { v }, mono);
                     }
                 }
                 let next_is_field = matches!(g.items.get(k + 1), Some((Item::Field(_), _)));

@@ -33,7 +33,7 @@ pub use edit::SEARCH_BAR_H;
 pub use layout::*;
 pub use model::*;
 pub use pane::{Pane, State};
-pub use settings_ui::{stepper_buttons, Item as SettingsItem, SettingsTab, DEFAULT_FONT};
+pub use settings_ui::{default_font, stepper_buttons, Item as SettingsItem, SettingsTab};
 
 use crate::api::Reply;
 use crate::files::Explorer;

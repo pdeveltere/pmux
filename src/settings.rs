@@ -17,7 +17,7 @@ pub struct Settings {
     pub font_family: String,
     /// Terminal and editor font size, in points.
     pub font_size: f32,
-    /// Font family of the sidebar, tabs and menus; empty = the system font.
+    /// Font family of the panels, tabs and menus; empty = the terminal font (`font_family`).
     pub ui_font_family: String,
     /// Keyboard shortcut hints on the right of the status bar.
     pub shortcut_hints: bool,
@@ -99,7 +99,7 @@ pub const FIELDS: &[Field] = &[
         key: "ui_font_family",
         section: "Appearance",
         title: "UI Font",
-        desc: "Font of the sidebar, tabs and menus.",
+        desc: "Font of the panels, tabs and menus. Follows the terminal font unless set.",
         kind: Kind::Pick(|s| &s.ui_font_family),
     },
     Field {
@@ -147,7 +147,7 @@ const TEMPLATE: &str = r##"# pmux settings. Save to apply.
 # font_family = ""
 # font_size = 15
 
-# Font of the sidebar, tabs and menus ("" = the system font).
+# Font of the panels, tabs and menus ("" = the same as font_family).
 # ui_font_family = ""
 
 # Show keyboard shortcut hints in the status bar.

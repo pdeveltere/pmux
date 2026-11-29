@@ -65,8 +65,18 @@ pub struct SettingsGeom {
     pub total: f32,
 }
 
-/// What the picker shows for an empty font setting.
-pub const DEFAULT_FONT: &str = "Default";
+/// What the picker shows for an empty font setting `key`. An empty UI font follows the
+/// terminal font (the system font while that's the default too); see `font_choice`.
+pub fn default_font(key: &str) -> &'static str {
+    if key == "ui_font_family" {
+        "Same as terminal font"
+    } else {
+        "Default"
+    }
+}
+
+/// The macOS UI font's family, listed right under "Same as terminal font".
+const SYSTEM_FONT: &str = "System Font";
 
 impl SettingsGeom {
     /// A setting's control (switch, stepper or picker button), at the right of its row.
@@ -199,11 +209,19 @@ impl App {
 
     /// The choices for picker setting `key`, as shown.
     fn choices(&self, key: &str) -> Vec<String> {
-        let with_default = |v: &[String]| std::iter::once(DEFAULT_FONT.to_string()).chain(v.iter().cloned()).collect();
+        let with_default =
+            |v: &[String]| std::iter::once(default_font(key).to_string()).chain(v.iter().cloned()).collect();
         match key {
             "theme" => crate::theme::names(),
             "font_family" => with_default(&self.mono_fonts),
-            "ui_font_family" => with_default(&self.all_fonts),
+            "ui_font_family" => {
+                let mut v: Vec<String> = with_default(&self.all_fonts);
+                if let Some(i) = v.iter().position(|f| f == SYSTEM_FONT) {
+                    let sys = v.remove(i);
+                    v.insert(1, sys);
+                }
+                v
+            }
             "prefix" => super::bindings::PREFIXES.iter().map(|s| (*s).to_string()).collect(),
             _ => vec![],
         }
@@ -212,7 +230,7 @@ impl App {
     /// The popup choosing setting `key`, its current value `cur` selected.
     fn open_picker(&mut self, key: &'static str, cur: &str) {
         let mut choices = self.choices(key);
-        let shown = if cur.is_empty() { DEFAULT_FONT } else { cur };
+        let shown = if cur.is_empty() { default_font(key) } else { cur };
         if !choices.iter().any(|c| c == shown) {
             choices.insert(0, shown.to_string());
         }
@@ -223,7 +241,7 @@ impl App {
 
     /// Setting `key` was picked as `label` in its popup.
     pub(super) fn pick_setting(&mut self, key: &str, label: &str) {
-        let v = if label == DEFAULT_FONT && key.ends_with("font_family") { "" } else { label };
+        let v = if label == default_font(key) && key.ends_with("font_family") { "" } else { label };
         self.font_preview = None;
         self.settings_set(key, &settings::quote(v));
     }
@@ -239,7 +257,7 @@ impl App {
                 }
             }
             "font_family" | "ui_font_family" => {
-                let v = if v == DEFAULT_FONT { String::new() } else { v.to_string() };
+                let v = if v == default_font(key) { String::new() } else { v.to_string() };
                 self.font_preview = Some((key, v));
             }
             _ => return,
@@ -256,7 +274,8 @@ impl App {
         self.dirty = true;
     }
 
-    /// The fonts to use: the settings, or what a font picker is trying out.
+    /// The fonts to use: the settings, or what a font picker is trying out. The UI font follows
+    /// the terminal font unless set (so both are the system defaults until one is picked).
     pub fn font_choice(&self) -> (&str, &str, f32) {
         let s = &self.settings;
         let (mut mono, mut ui) = (s.font_family.as_str(), s.ui_font_family.as_str());
@@ -264,6 +283,9 @@ impl App {
             Some(("font_family", v)) => mono = v,
             Some((_, v)) => ui = v,
             None => {}
+        }
+        if ui.is_empty() {
+            ui = mono;
         }
         (mono, ui, s.font_size)
     }
