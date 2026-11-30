@@ -1,6 +1,6 @@
 //! Mouse: hover state and cursor shape, clicks, panel resizing, row drags, the wheel.
 use super::pane::MouseKind;
-use super::{proj_key, ws_key, App, Drag, Edge, Pane, Row, TabHit};
+use super::{proj_key, ws_key, App, Drag, Edge, Row, TabHit};
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
@@ -69,6 +69,27 @@ impl App {
         self.update_hover(x, y);
     }
 
+    /// The cursor over pane `id`'s body, by what kind of pane it is.
+    fn pane_cursor(&self, id: u32, x: f32, y: f32) -> CursorIcon {
+        let Some(p) = self.panes.get(&id) else { return CursorIcon::Default };
+        if p.settings.is_some() {
+            return match self.settings_hit(id, x, y) {
+                Some(h) if h.clickable() => CursorIcon::Pointer,
+                Some(super::settings_ui::SettingsHit::Search) => CursorIcon::Text,
+                _ => CursorIcon::Default,
+            };
+        }
+        // ⌘ over a link in a terminal: it's clickable.
+        let on_link = self.mods.super_key()
+            && p.is_term()
+            && self.term_point(id, x, y).and_then(|(pt, _)| self.link_at(id, pt)).is_some();
+        if on_link {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Text
+        }
+    }
+
     /// What's under the mouse: hovered rows/buttons and the cursor shape.
     fn update_hover(&mut self, x: f32, y: f32) {
         let (mut hover, mut tab, mut file, mut agent, mut plus) = (None, None, None, None, false);
@@ -92,11 +113,7 @@ impl App {
             } else if self.sidebar_rect().contains(x, y) {
                 hover = self.sidebar_row_at(y);
             } else if let Some(pr) = self.pane_body_at(x, y) {
-                // ⌘ over a link in a terminal: it's clickable.
-                let on_link = self.mods.super_key()
-                    && self.panes.get(&pr.id).is_some_and(Pane::is_term)
-                    && self.term_point(pr.id, x, y).and_then(|(pt, _)| self.link_at(pr.id, pt)).is_some();
-                icon = if on_link { CursorIcon::Pointer } else { CursorIcon::Text };
+                icon = self.pane_cursor(pr.id, x, y);
             }
             tab = self.tab_at(x, y);
             if plus || hover.is_some() || file.is_some() || tab.is_some() || agent.is_some() {
