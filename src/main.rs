@@ -99,7 +99,8 @@ impl Runner {
         let (Some(app), Some(gpu), Some(fonts)) = (self.app.as_mut(), self.gpu.as_mut(), self.fonts.as_mut()) else {
             return;
         };
-        let (mono, ui_font, size) = app.font_choice();
+        let (mono, ui_font, size, zoom) = app.font_choice();
+        fonts.ui_zoom = zoom;
         let missing = fonts.configure(mono, ui_font, size);
         if !missing.is_empty() {
             app.say(format!("font not installed: {}", missing.join(", ")));
@@ -111,6 +112,7 @@ impl Runner {
         }
         app.cell_w = fonts.cell_w;
         app.cell_h = fonts.cell_h;
+        app.ui_zoom = fonts.ui_zoom;
         app.apply_layout();
         ui::frame(app, fonts, &mut self.bufs);
         if fonts.take_overflow() {
@@ -159,13 +161,15 @@ impl ApplicationHandler<Ev> for Runner {
         let mut fonts = text::Fonts::new(scale);
         let mut app = App::new(self.proxy.clone(), self.socket.clone());
         (app.mono_fonts, app.all_fonts) = fonts.families();
-        let (mono, ui_font, pt) = app.font_choice();
+        let (mono, ui_font, pt, zoom) = app.font_choice();
+        fonts.ui_zoom = zoom;
         fonts.configure(mono, ui_font, pt);
         app.scale = scale;
         app.w = size.width as f32;
         app.h = size.height as f32;
         app.cell_w = fonts.cell_w;
         app.cell_h = fonts.cell_h;
+        app.ui_zoom = fonts.ui_zoom;
         match app.attach() {
             Ok(Some(view)) => app.open_view(view),
             Ok(None) => app.open_cwd(),

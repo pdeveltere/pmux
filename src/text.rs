@@ -52,6 +52,9 @@ pub struct Fonts {
     /// Whether the terminal and UI families have (bold, italic) faces.
     styles: ((bool, bool), (bool, bool)),
     pub scale: f32,
+    /// UI text and icons are drawn this much bigger (`App::font_choice`). Shaped text and icons
+    /// are cached by pixel size, so changing it needs no reset.
+    pub ui_zoom: f32,
     pub mono_pt: f32,
     pub cell_w: f32,
     pub cell_h: f32,
@@ -168,6 +171,7 @@ impl Fonts {
             mono,
             ui,
             scale,
+            ui_zoom: 1.0,
             mono_pt: MONO_PT,
             cell_w: 8.0,
             cell_h: 16.0,
@@ -333,7 +337,7 @@ impl Fonts {
     }
 
     pub fn ui(&mut self, s: &str, pt: f32, bold: bool, mono: bool) -> Rc<Shaped> {
-        let px = (pt * UI_SCALE * self.scale).round();
+        let px = (pt * UI_SCALE * self.scale * self.ui_zoom).round();
         let key = (px.to_bits(), bold, mono);
         if let Some(r) = self.shaped.get(&key).and_then(|m| m.get(s)) {
             return r.clone();
@@ -349,7 +353,7 @@ impl Fonts {
     }
 
     pub fn line_h(&self, pt: f32) -> f32 {
-        ((pt * UI_SCALE * self.scale).round() * 1.3).round()
+        ((pt * UI_SCALE * self.scale * self.ui_zoom).round() * 1.3).round()
     }
 
     /// Rasterize (once) and place in the atlas.
@@ -396,7 +400,7 @@ impl Fonts {
 
     /// An icon rendered at `pt` points into a square mask. Drawn from its top-left corner.
     pub fn icon(&mut self, icon: &'static Icon, pt: f32) -> Option<Glyph> {
-        let px = (pt * self.scale).round() as u32;
+        let px = (pt * self.scale * self.ui_zoom).round() as u32;
         let key = (std::ptr::from_ref::<Icon>(icon) as usize, px);
         if let Some(g) = self.icons.get(&key) {
             return *g;

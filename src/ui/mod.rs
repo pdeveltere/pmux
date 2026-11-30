@@ -142,9 +142,10 @@ impl Painter<'_> {
     }
 
     /// Text centered in `r` (button labels, notices).
+    /// Too wide for `r`, it's clipped with an ellipsis instead.
     fn text_centered(&mut self, s: &str, r: R, pt: f32, color: C) {
-        let w = self.measure(s, pt, false);
-        self.text(s, R { x: r.x + (r.w - w) / 2.0, ..r }, pt, color, false);
+        let pad = ((r.w - self.measure(s, pt, false)) / 2.0).max(0.0);
+        self.text(s, R { x: r.x + pad, w: r.w - pad, ..r }, pt, color, false);
     }
 
     /// Text ending at `right`, never clipped. Returns its left edge.

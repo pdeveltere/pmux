@@ -274,9 +274,11 @@ impl App {
         self.dirty = true;
     }
 
-    /// The fonts to use: the settings, or what a font picker is trying out. The UI font follows
-    /// the terminal font unless set (so both are the system defaults until one is picked).
-    pub fn font_choice(&self) -> (&str, &str, f32) {
+    /// The fonts to use: the settings, or what a font picker is trying out, as (terminal family,
+    /// UI family, terminal size, UI zoom). While the UI font is "Same as terminal font" it
+    /// follows the terminal font's family and size (so both are the system defaults until one
+    /// is picked); a UI font of its own is drawn at the default size.
+    pub fn font_choice(&self) -> (&str, &str, f32, f32) {
         let s = &self.settings;
         let (mut mono, mut ui) = (s.font_family.as_str(), s.ui_font_family.as_str());
         match &self.font_preview {
@@ -284,10 +286,12 @@ impl App {
             Some((_, v)) => ui = v,
             None => {}
         }
+        let mut zoom = 1.0;
         if ui.is_empty() {
             ui = mono;
+            zoom = s.font_size / crate::text::MONO_PT;
         }
-        (mono, ui, s.font_size)
+        (mono, ui, s.font_size, zoom)
     }
 
     /// Scroll so the selected setting is in view.

@@ -163,6 +163,8 @@ pub struct App {
     pub w: f32,
     pub h: f32,
     pub scale: f32,
+    /// How much bigger the chrome is drawn than at the default font size (`ui_scale`).
+    pub ui_zoom: f32,
     pub cell_w: f32,
     pub cell_h: f32,
     pub mods: ModifiersState,
@@ -311,6 +313,7 @@ impl App {
             w: 1200.0,
             h: 800.0,
             scale: 1.0,
+            ui_zoom: 1.0,
             cell_w: 8.0,
             cell_h: 16.0,
             mods: ModifiersState::empty(),

@@ -148,8 +148,14 @@ pub struct PaneRect {
 }
 
 impl App {
+    /// Physical pixels per logical one in the window's chrome: the display's scale times the
+    /// UI zoom (the terminal font size setting over its default).
+    pub fn ui_scale(&self) -> f32 {
+        self.scale * self.ui_zoom
+    }
+
     pub fn px(&self, logical: f32) -> f32 {
-        (logical * self.scale).round()
+        (logical * self.ui_scale()).round()
     }
 
     /// Width of 1px lines and separators.
@@ -257,7 +263,7 @@ impl App {
     }
 
     pub(super) fn make_tree(&self, area: R, top: usize, len: usize) -> Tree {
-        Tree { area, top, len, row_pt: ROW_H, scale: self.scale }
+        Tree { area, top, len, row_pt: ROW_H, scale: self.ui_scale() }
     }
 
     /// The sidebar's tree of `nrows` rows. Keeps its wheel scroll; when the selection changes it
@@ -305,8 +311,9 @@ impl App {
 
     /// A panel width (logical px) for an edge dragged to `w` physical px.
     pub(super) fn panel_width(&self, w: f32) -> f32 {
-        let max = (self.w / self.scale / 2.0).max(PANEL_MIN_W);
-        (w / self.scale).clamp(PANEL_MIN_W, max)
+        let s = self.ui_scale();
+        let max = (self.w / s / 2.0).max(PANEL_MIN_W);
+        (w / s).clamp(PANEL_MIN_W, max)
     }
 
     // ---- tabs and panes ----
