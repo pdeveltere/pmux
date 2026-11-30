@@ -156,6 +156,53 @@ pub fn add(project: &Path, branch: &str) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
+/// Give a new Cargo worktree a head start: clone `target/debug` and `target/release` from
+/// whichever of `others` (the repo's other checkouts) built them last, so its first build only
+/// recompiles what differs instead of every dependency. Copy-on-write clones (APFS `clonefile`,
+/// reflinks elsewhere) take no extra disk and well under a second; where the filesystem can't
+/// clone, nothing is copied. Skipped once `target/` exists: a build got there first.
+pub fn seed_build(wt: &Path, others: &[PathBuf]) {
+    if !wt.join("Cargo.toml").is_file() || wt.join("target").exists() {
+        return;
+    }
+    let newest = |profile: &str| {
+        others
+            .iter()
+            .filter(|o| o.as_path() != wt)
+            .map(|o| o.join("target").join(profile))
+            .filter_map(|d| Some((fs::metadata(&d).ok()?.modified().ok()?, d)))
+            .max()
+            .map(|(_, d)| d)
+    };
+    let tmp = wt.join(".target-seeding");
+    let _ = fs::remove_dir_all(&tmp);
+    if fs::create_dir(&tmp).is_err() {
+        return;
+    }
+    let mut any = false;
+    for profile in ["debug", "release"] {
+        let Some(src) = newest(profile) else { continue };
+        let mut cp = Command::new("cp");
+        if cfg!(target_os = "macos") {
+            cp.arg("-c");
+        } else {
+            cp.arg("--reflink=always");
+        }
+        any |= cp.arg("-R").arg(&src).arg(tmp.join(profile)).status().is_ok_and(|s| s.success());
+    }
+    // CACHEDIR.TAG keeps backup tools out, as in any cargo target dir.
+    if any {
+        let _ = fs::write(
+            tmp.join("CACHEDIR.TAG"),
+            "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n",
+        );
+    }
+    // A rename onto an existing `target/` fails: a build that started meanwhile wins.
+    if !any || fs::rename(&tmp, wt.join("target")).is_err() {
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
 /// `git worktree remove` (with `--force`: even with uncommitted changes).
 pub fn remove(project: &Path, wt: &Path, force: bool) -> Result<(), String> {
     let w = wt.to_string_lossy();
@@ -443,6 +490,34 @@ mod tests {
         commit(&repo, "a.txt", "one\n", "init");
         sh(&repo, &["worktree", "add", "-q", "-b", name, wt.to_str().unwrap()]);
         (tmp, repo, wt)
+    }
+
+    #[test]
+    fn seed_build_clones_the_newest_profiles_once() {
+        let tmp = std::env::temp_dir().join(format!("pmux-seed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let (old, new, wt) = (tmp.join("old"), tmp.join("new"), tmp.join("wt"));
+        for d in [&old, &new, &wt] {
+            fs::create_dir_all(d).unwrap();
+            fs::write(d.join("Cargo.toml"), "").unwrap();
+        }
+        fs::create_dir_all(old.join("target/debug")).unwrap();
+        fs::write(old.join("target/debug/x"), "old").unwrap();
+        fs::create_dir_all(old.join("target/release")).unwrap();
+        fs::write(old.join("target/release/x"), "rel").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::create_dir_all(new.join("target/debug")).unwrap();
+        fs::write(new.join("target/debug/x"), "new").unwrap();
+        let all = [old.clone(), new.clone(), wt.clone()];
+        seed_build(&wt, &all);
+        assert_eq!(fs::read_to_string(wt.join("target/debug/x")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(wt.join("target/release/x")).unwrap(), "rel");
+        assert!(!wt.join(".target-seeding").exists());
+        // An existing target/ is never touched.
+        fs::write(wt.join("target/debug/x"), "mine").unwrap();
+        seed_build(&wt, &all);
+        assert_eq!(fs::read_to_string(wt.join("target/debug/x")).unwrap(), "mine");
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

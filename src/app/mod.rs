@@ -523,7 +523,16 @@ impl App {
             let hit =
                 changed.is_none_or(|c| git::common_dir(&p.path).is_some_and(|d| c.iter().any(|x| x.starts_with(&d))));
             if hit {
-                p.worktrees = git::worktrees(&p.path);
+                let new = git::worktrees(&p.path);
+                // Worktrees that appeared since the last read (made by pmux or by anyone else).
+                if let (Some(old), Some(new)) = (&p.worktrees, &new) {
+                    let all: Vec<PathBuf> = new.iter().map(|w| w.path.clone()).collect();
+                    for w in new.iter().filter(|w| !old.iter().any(|o| o.path == w.path)) {
+                        let (wt, all) = (w.path.clone(), all.clone());
+                        std::thread::spawn(move || git::seed_build(&wt, &all));
+                    }
+                }
+                p.worktrees = new;
                 views.push(p.path.clone());
                 views.extend(p.worktrees.iter().flatten().map(|w| w.path.clone()));
             }
