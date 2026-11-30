@@ -145,48 +145,10 @@ pub(super) fn status(app: &App, p: &mut Painter) {
         let ix = x + lw + app.px(8.0);
         prompt_caret(app, p, pr, ix, R { y: r.y + app.px(2.0), h: r.h - app.px(4.0), ..r }, 12.0, r.w);
         p.text(&pr.input, R { x: ix, ..r }, 12.0, th().text, false);
-        p.text_right("Enter confirm · Esc cancel · Tab complete", r.w - x, r, 12.0, th().faint, false);
         return;
     }
-    // Shortcut hints only when asked for (settings.toml); the prefix mode always says it's on.
-    let inline = app.prompt.as_ref().filter(|p| p.inline);
-    let right = if let Some(pr) = inline {
-        if matches!(pr.kind, PromptKind::AddProject(_)) {
-            "Enter create · Esc cancel · Tab complete"
-        } else if matches!(pr.kind, PromptKind::Rename(_)) {
-            "Enter rename · Esc cancel"
-        } else {
-            "Enter create · Esc cancel"
-        }
-    } else if !app.settings.shortcut_hints {
-        if app.prefix {
-            "C-a"
-        } else {
-            ""
-        }
-    } else if app.finder.is_some() {
-        "↑↓ select · Enter open · Esc close"
-    } else if app.prefix {
-        "| split · t tab · 1-9 tab · h/l focus · x close · c clear · j/k worktree · n attention · Tab sidebar · b/a/f hide panels · q quit"
-    } else {
-        let fed =
-            app.focused().filter(|_| app.focus == Focus::Panes).and_then(|id| app.panes.get(&id)?.editor.as_ref());
-        let editing = fed.is_some();
-        let finding = fed.and_then(|e| e.search.as_ref()).is_some_and(|s| s.focused);
-        match app.focus {
-            Focus::Panes if finding => "Enter next · ⇧Enter previous · ⌘G/⌘⇧G next/previous · ⌥⌘C match case · Esc close",
-            Focus::Panes if app.focused().and_then(|id| app.panes.get(&id)).is_some_and(|p| p.search.is_some()) => {
-                "Enter search / open · ↑↓ select · ⌥⌘C case · ⌥⌘W word · ⌥⌘X regex · ⌘W close"
-            }
-            Focus::Panes if app.focused_settings().is_some() => {
-                "type to search · ↑↓ select · Enter switch · Tab next section · ⌘W close"
-            }
-            Focus::Panes if editing => "⌘F find · ⌘S save · ⌘Z undo · ⌘⇧Z redo · ⌘X/C line or selection · ⌘[ ] indent · ⌘W close · ⌘T terminal tab",
-            Focus::Files => "Enter open · ←→ fold · F2/r rename · right-click for actions · Esc back · ⌘⇧E hide",
-            Focus::Sidebar => "Enter open · right-click for actions · a add project · w worktree · W workspace · x delete",
-            Focus::Panes => "⌘P go to file · ⌘⇧F find in project · ⌘T tab · ⌘⇧[ ] tabs · ⌘D split · ⌘[ ] focus · ⌘K clear · ⌘E sidebar · ⌘B ⌘⇧A ⌘⇧E panels · ⌘↑↓ worktree · C-a prefix",
-        }
-    };
+    // No shortcut hints; the prefix mode only says it's on.
+    let right = if app.prefix { "C-a" } else { "" };
     let (mut fx, mut rx) = (x, r.w - x);
     for (panel, b) in app.panel_buttons() {
         if app.status_hover == Some(panel) {

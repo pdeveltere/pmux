@@ -19,8 +19,6 @@ pub struct Settings {
     pub font_size: f32,
     /// Font family of the panels, tabs and menus; empty = the terminal font (`font_family`).
     pub ui_font_family: String,
-    /// Keyboard shortcut hints on the right of the status bar.
-    pub shortcut_hints: bool,
     /// macOS notifications when an agent needs you or finishes while you look elsewhere.
     pub notifications: bool,
     /// The tmux-style prefix key.
@@ -42,7 +40,6 @@ impl Default for Settings {
             font_family: String::new(),
             font_size: FONT_SIZE,
             ui_font_family: String::new(),
-            shortcut_hints: false,
             notifications: true,
             prefix: "ctrl-a".into(),
             keys: BTreeMap::new(),
@@ -103,13 +100,6 @@ pub const FIELDS: &[Field] = &[
         kind: Kind::Pick(|s| &s.ui_font_family),
     },
     Field {
-        key: "shortcut_hints",
-        section: "Appearance",
-        title: "Shortcut Hints",
-        desc: "Show keyboard shortcut hints on the right of the status bar.",
-        kind: Kind::Bool(|s| s.shortcut_hints),
-    },
-    Field {
         key: "prefix",
         section: "Keyboard",
         title: "Prefix Key",
@@ -149,9 +139,6 @@ const TEMPLATE: &str = r##"# pmux settings. Save to apply.
 
 # Font of the panels, tabs and menus ("" = the same as font_family).
 # ui_font_family = ""
-
-# Show keyboard shortcut hints in the status bar.
-# shortcut_hints = false
 
 # Notify when an agent needs you or finishes while you look elsewhere.
 # notifications = true
@@ -257,12 +244,12 @@ mod tests {
 
     #[test]
     fn with_value_replaces_the_key_or_its_commented_default() {
-        let once = with_value(TEMPLATE, "shortcut_hints", "true");
-        assert!(once.contains("\nshortcut_hints = true\n"));
-        assert!(once.contains("# Show keyboard shortcut hints"));
-        let twice = with_value(&once, "shortcut_hints", "false");
-        assert_eq!(twice.matches("shortcut_hints =").count(), 1);
-        assert!(parse(&twice).is_ok_and(|s| !s.shortcut_hints));
+        let once = with_value(TEMPLATE, "notifications", "false");
+        assert!(once.contains("\nnotifications = false\n"));
+        assert!(once.contains("# Notify when an agent needs you"));
+        let twice = with_value(&once, "notifications", "true");
+        assert_eq!(twice.matches("notifications =").count(), 1);
+        assert!(parse(&twice).is_ok_and(|s| s.notifications));
         assert_eq!(with_value("", "notifications", "false"), "notifications = false\n");
         assert_eq!(
             with_value("notifications_x = 1\n", "notifications", "true"),
