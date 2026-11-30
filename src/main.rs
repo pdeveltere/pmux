@@ -155,6 +155,9 @@ impl ApplicationHandler<Ev> for Runner {
             return;
         }
         let attrs = Window::default_attributes().with_title("pmux").with_inner_size(LogicalSize::new(1280.0, 800.0));
+        // The menu bar already names the app; keep the title (Window menu, Mission Control) but don't draw it.
+        #[cfg(target_os = "macos")]
+        let attrs = winit::platform::macos::WindowAttributesExtMacOS::with_title_hidden(attrs, true);
         let window = Arc::new(el.create_window(attrs).expect("window"));
         let scale = window.scale_factor() as f32;
         let size = window.inner_size();
