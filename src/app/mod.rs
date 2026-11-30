@@ -7,6 +7,7 @@ mod adopt;
 mod agents;
 mod attention;
 mod bindings;
+mod closed;
 mod commands;
 mod edit;
 mod explorer;
@@ -29,6 +30,7 @@ mod tfind;
 mod wait;
 
 pub use agents::{ago, AgentRow, Group, AGENTS_SHARE};
+pub use closed::closed_ago;
 pub use edit::SEARCH_BAR_H;
 pub use layout::*;
 pub use model::*;
@@ -82,6 +84,8 @@ pub enum Ev {
     FinderFiles(PathBuf, Vec<String>),
     /// `git worktree add` finished: the new checkout.
     WorktreeAdded(Result<PathBuf, String>),
+    /// A closed tab's deleted worktree was made again (or not): open the tab now.
+    ClosedReady(Vec<closed::Closed>, Result<(), String>),
     /// A background highlight of editor pane `.0` at text version `.1` finished.
     Highlighted(u32, u64, Vec<Vec<crate::syntax::Span>>),
     /// A project search of pane `.0` (generation `.1`) for this query finished.
@@ -112,14 +116,6 @@ pub enum Focus {
     Panes,
     Sidebar,
     Files,
-}
-
-/// A closed terminal pane, enough to open it again (see `App::reopen_closed`).
-struct Closed {
-    view: PathBuf,
-    cwd: PathBuf,
-    /// Resumes the agent that ran in it.
-    cmd: Option<String>,
 }
 
 pub struct App {
@@ -153,8 +149,8 @@ pub struct App {
     pub agents_share: f32,
     /// A done agent you're looking at: listed under Done until focus leaves it.
     held: Option<u32>,
-    /// Recently closed tabs, newest last: what ⌘⇧T opens again.
-    closed: Vec<Vec<Closed>>,
+    /// Recently closed tabs, newest last: what ⌘⇧T and the agents panel open again. On disk too.
+    pub closed: Vec<Vec<closed::Closed>>,
     pub prefix: bool,
     pub prompt: Option<Prompt>,
     pub folded: HashSet<String>,
@@ -305,7 +301,7 @@ impl App {
             side_sel: Default::default(),
             agents_share: AGENTS_SHARE,
             held: None,
-            closed: Vec::new(),
+            closed: closed::load(),
             prefix: false,
             prompt: None,
             folded: HashSet::new(),
@@ -452,6 +448,7 @@ impl App {
             Ev::Merged { proj, wt, branch, key, how } => self.merged_checked(proj, wt, branch, key, how),
             Ev::WorktreeRemoved(r, res) => self.worktree_removed(r, res),
             Ev::WorktreeAdded(r) => self.worktree_added(r),
+            Ev::ClosedReady(group, r) => self.closed_ready(group, r),
             Ev::FinderFiles(root, files) => self.finder_files(&root, files),
             Ev::ImportReady(plan, repos, rtx) => {
                 let r = self.api_import(&plan, &repos);
@@ -694,6 +691,10 @@ impl App {
             if let Some(p) = self.panes.get_mut(&id) {
                 p.unseen = false;
             }
+        }
+        // A merged worktree waits until you've seen it and moved on: that may be now.
+        if self.merged.values().any(|m| !m.kept) {
+            self.remove_merged();
         }
     }
 

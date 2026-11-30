@@ -49,6 +49,12 @@ pub fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
 }
 
+/// Where pmux keeps state that isn't config: `$XDG_STATE_HOME/pmux`, else `~/.local/state/pmux`
+/// (the same place the background pmux saves its terminals).
+pub fn state_dir() -> PathBuf {
+    std::env::var_os("XDG_STATE_HOME").map_or_else(|| home().join(".local/state"), PathBuf::from).join("pmux")
+}
+
 fn path() -> PathBuf {
     home().join(".config/pmux/workspaces.toml")
 }

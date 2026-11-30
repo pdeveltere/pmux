@@ -1,9 +1,12 @@
-//! Agents panel (bottom of the sidebar): every agent pane, grouped Needs you / Done / Working / Idle.
+//! Agents panel (bottom of the sidebar): every agent pane, grouped Needs you / Done / Working / Idle,
+//! then the recently closed ones (a click opens one again, see `closed`).
 use super::{App, State, Tree, R};
 use std::time::{Duration, Instant};
 
 /// Default share of the sidebar's height the agents panel takes.
 pub const AGENTS_SHARE: f32 = 0.4;
+/// Closed tabs listed under "Recently closed" (⌘⇧T reaches older ones).
+const CLOSED_SHOWN: usize = 10;
 /// How close to the panel's top edge the mouse grabs it.
 const EDGE_GRAB: f32 = 3.0;
 
@@ -14,6 +17,8 @@ pub enum Group {
     Done,
     Working,
     Idle,
+    /// Closed tabs that ran an agent (`closed`), to open again.
+    Closed,
 }
 
 impl Group {
@@ -25,6 +30,7 @@ impl Group {
             Group::Done => "Done",
             Group::Working => "Working",
             Group::Idle => "Idle",
+            Group::Closed => "Recently closed",
         }
     }
 
@@ -48,6 +54,8 @@ pub enum AgentRow {
     /// Section header: group, how many agents it has.
     Header(Group, usize),
     Agent(u32),
+    /// A closed tab: index into `App::closed`.
+    Closed(usize),
     /// Blank row between two sections.
     Gap,
 }
@@ -80,7 +88,28 @@ impl App {
                 rows.extend(ids.into_iter().map(AgentRow::Agent));
             }
         }
+        let mut closed = self.closed_agents();
+        closed.truncate(CLOSED_SHOWN);
+        if !closed.is_empty() {
+            if !rows.is_empty() {
+                rows.push(AgentRow::Gap);
+            }
+            rows.push(AgentRow::Header(Group::Closed, closed.len()));
+            if !self.folded.contains(&Group::Closed.fold_key()) {
+                rows.extend(closed.into_iter().map(AgentRow::Closed));
+            }
+        }
         rows
+    }
+
+    /// Where a view is, as the agents panel says it: the project, or the branch of a linked worktree.
+    pub fn place(&self, view: &std::path::Path) -> String {
+        let (_, proj, wt) = self.names(view);
+        if super::model::is_default_branch(&wt) || wt == proj {
+            proj
+        } else {
+            wt
+        }
     }
 
     pub fn agent_group_folded(&self, g: Group) -> bool {
@@ -157,6 +186,7 @@ impl App {
         match self.agent_row_at(y).map(|i| rows[i]) {
             Some(AgentRow::Header(g, _)) => self.toggle_fold(g.fold_key()),
             Some(AgentRow::Agent(id)) => self.show_pane(id),
+            Some(AgentRow::Closed(i)) => self.reopen_at(i),
             Some(AgentRow::Gap) | None => {}
         }
     }
