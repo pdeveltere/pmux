@@ -114,7 +114,7 @@ pub static FOLDER_OPEN: Icon = Icon {
 
 /// Rasterize all layers (round caps/joins) into one `px`×`px` alpha mask.
 pub fn rasterize(icon: &Icon, px: u32) -> Vec<u8> {
-    use zeno::{Cap, Fill, Join, Mask, Stroke, Transform};
+    use swash::zeno::{Cap, Fill, Join, Mask, Stroke, Transform};
     let s = px as f32 / icon.view;
     let mut out = vec![0u8; (px * px) as usize];
     for l in icon.layers {
