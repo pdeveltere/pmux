@@ -459,6 +459,7 @@ impl App {
 
     /// Kill the panes in `paths`, and step out if one of them is the current view.
     pub(super) fn leave_views(&mut self, paths: &[PathBuf]) {
+        self.remember_views(paths);
         let ids: Vec<u32> = paths.iter().flat_map(|v| self.panes_in(v)).collect();
         self.kill_panes(ids);
         self.step_out(paths);

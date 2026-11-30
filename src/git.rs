@@ -146,14 +146,20 @@ pub fn add(project: &Path, branch: &str) -> Result<PathBuf, String> {
         .and_then(|c| c.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "repo".into());
     let dest = crate::config::home().join(".pmux/worktrees").join(repo).join(slug(branch));
-    let d = dest.to_string_lossy().into_owned();
+    add_at(project, &dest, branch)?;
+    Ok(dest)
+}
+
+/// Add a worktree for `branch` (created from HEAD if it doesn't exist) at `dest`.
+pub fn add_at(project: &Path, dest: &Path, branch: &str) -> Result<(), String> {
+    let d = dest.to_string_lossy();
     let exists = run(project, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
     if exists {
         run(project, &["worktree", "add", &d, branch])?;
     } else {
         run(project, &["worktree", "add", "-b", branch, &d])?;
     }
-    Ok(dest)
+    Ok(())
 }
 
 /// Give a new Cargo worktree a head start: clone `target/debug` and `target/release` from

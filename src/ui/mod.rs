@@ -7,7 +7,7 @@ mod settings;
 mod sidebar;
 
 use crate::app::{
-    ago, is_default_branch, proj_key, subtree_end, ws_key, Action, AgentRow, App, Focus, Group, Pane, Panel, Prompt,
+    ago, closed_ago, proj_key, subtree_end, ws_key, Action, AgentRow, App, Focus, Group, Pane, Panel, Prompt,
     PromptKind, Row, State, TabHit, Tree, TreeRow, R,
 };
 use crate::git::FileState;
@@ -58,7 +58,7 @@ fn group_color(g: Group) -> C {
         Group::NeedsYou => state_color(State::Waiting),
         Group::Done => state_color(State::Done),
         Group::Working => state_color(State::Working),
-        Group::Idle => state_color(State::Idle),
+        Group::Idle | Group::Closed => state_color(State::Idle),
     }
 }
 

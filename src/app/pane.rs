@@ -83,7 +83,21 @@ pub struct Pane {
 }
 
 impl Pane {
-    /// Effective state: the one set explicitly, else a bell, else what the agent's screen shows.
+    /// A title worth showing next to its location: set by `pmux title`, or the program's own
+    /// (minus leading spinner/glyphs), unless it's just a path, `user@host`, or the agent's name.
+    pub fn agent_title(&self) -> Option<String> {
+        if let Some(t) = &self.title {
+            return Some(t.clone());
+        }
+        let t = self.osc_title.as_deref()?.trim_start_matches(|c: char| !c.is_alphanumeric()).trim();
+        let telling = !t.is_empty()
+            && !t.starts_with(['~', '/'])
+            && !t.contains('@')
+            && Some(t.to_lowercase().as_str()) != self.agent;
+        telling.then(|| t.to_string())
+    }
+
+    /// Effective state:the one set explicitly, else a bell, else what the agent's screen shows.
     /// Output only counts until the screen has given a verdict: an idle agent writes too (it
     /// redraws when resized).
     pub fn state(&self) -> Option<State> {

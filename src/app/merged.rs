@@ -1,7 +1,9 @@
 //! Merged worktrees go away by themselves. When a linked worktree's branch is in the default
 //! branch (merged, fast-forwarded, squashed, or a PR GitHub merged at its tip: `git::merged`),
 //! pmux deletes the worktree the safe way (`git worktree remove` without `--force`) and then
-//! its branch. Not while an agent in it is working or needs you: that waits until it's idle.
+//! its branch. Not while it's on screen, or an agent in it is working, needs you, or has an
+//! answer you haven't seen: that waits until you've looked and moved on. Its tabs go to the
+//! agents panel's "Recently closed" (`closed`), so they can be opened again.
 //! With uncommitted or untracked files git refuses, and the worktree stays, marked "merged"
 //! (untracked symlinks alone don't count: `git::drop_untracked_links`).
 use super::{App, Ev, Removal, State};
@@ -120,13 +122,16 @@ impl App {
         }
     }
 
-    /// Whether an agent in worktree `wt` is working or waiting for an answer, or an editor in
+    /// Whether worktree `wt` still has your attention: it's the one on screen, an agent in it is
+    /// working, waiting for an answer, or done with an answer you haven't seen, or an editor in
     /// it has unsaved changes (git can't see those).
     fn busy_in(&self, wt: &Path) -> bool {
-        self.panes_in(wt).iter().filter_map(|id| self.panes.get(id)).any(|p| {
-            p.editor.as_ref().is_some_and(super::super::editor::Editor::modified)
-                || p.state().is_some_and(|s| matches!(s, State::Working | State::Waiting | State::Error))
-        })
+        self.current.as_deref() == Some(wt)
+            || self.panes_in(wt).iter().filter_map(|id| self.panes.get(id)).any(|p| {
+                p.editor.as_ref().is_some_and(super::super::editor::Editor::modified)
+                    || p.state()
+                        .is_some_and(|s| matches!(s, State::Working | State::Waiting | State::Error | State::Done))
+            })
     }
 
     /// An automatic removal finished: `Ok` deleted it (and its branch, unless `branch_err`).

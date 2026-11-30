@@ -126,18 +126,6 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
     agents(app, p);
 }
 
-/// A pane title worth showing next to its location: set by `pmux title`, or the program's own
-/// (minus leading spinner/glyphs), unless it's just a path, `user@host`, or the agent's name.
-fn agent_title(pn: &Pane) -> Option<String> {
-    if let Some(t) = &pn.title {
-        return Some(t.clone());
-    }
-    let t = pn.osc_title.as_deref()?.trim_start_matches(|c: char| !c.is_alphanumeric()).trim();
-    let telling =
-        !t.is_empty() && !t.starts_with(['~', '/']) && !t.contains('@') && Some(t.to_lowercase().as_str()) != pn.agent;
-    telling.then(|| t.to_string())
-}
-
 /// Agents panel, under the workspace tree: Needs you / Done / Working / Idle sections.
 pub(super) fn agents(app: &App, p: &mut Painter) {
     let area = app.agents_rect();
@@ -176,6 +164,14 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
                     false,
                 );
             }
+            AgentRow::Closed(ci) => {
+                let Some(c) = app.closed.get(ci).and_then(|g| g.iter().find(|c| c.cmd.is_some())) else { continue };
+                if let Some(bg) = row_bg(false, false, app.agents_hover == Some(i)) {
+                    p.rect(r, bg);
+                }
+                let end = p.text_right(&closed_ago(c.at), t.right, r, 11.0, th().faint, false) - app.px(8.0);
+                p.text(&c.label, R { x: left, w: (end - left).max(0.0), ..r }, 13.0, th().muted, false);
+            }
             AgentRow::Agent(id) => {
                 let Some(pn) = app.panes.get(&id) else { continue };
                 let g = app.agent_group(id).unwrap_or(Group::Idle);
@@ -190,8 +186,7 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
                 let mut end = t.right - dd - app.px(8.0);
                 end = p.text_right(&ago(pn.since()), end, r, 11.0, th().faint, false) - app.px(8.0);
                 // "location · title": location is the project, or the branch of a linked worktree.
-                let (_, proj, wt) = app.names(&pn.view);
-                let place = if is_default_branch(&wt) || wt == proj { proj } else { wt };
+                let place = app.place(&pn.view);
                 let dim = g == Group::Idle && !is_focus;
                 let left = left + agent_icon(app, p, pn, left, r);
                 let w = p.text(
@@ -201,7 +196,7 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
                     if dim { th().muted } else { th().text },
                     false,
                 );
-                let rest = agent_title(pn).unwrap_or_else(|| pn.kind().to_string());
+                let rest = pn.agent_title().unwrap_or_else(|| pn.kind().to_string());
                 let x = left + w + app.px(5.0);
                 if end > x {
                     p.text(&format!("· {rest}"), R { x, w: end - x, ..r }, 13.0, th().faint, false);
