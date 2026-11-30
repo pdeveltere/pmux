@@ -46,6 +46,29 @@ pub enum Item {
     Field(usize),
 }
 
+/// What a point in a settings tab is over.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum SettingsHit {
+    Search,
+    /// "Edit in settings.toml".
+    Edit,
+    /// A section link in the left column.
+    Section(&'static str),
+    /// Index into `FIELDS`: a switch or picker row, which a click activates.
+    Activate(usize),
+    /// A number row outside its stepper buttons: a click only selects it.
+    Select(usize),
+    /// A stepper button: `FIELDS` index and direction.
+    Step(usize, f32),
+}
+
+impl SettingsHit {
+    /// Whether clicking here does something (a pointer cursor) rather than just selecting.
+    pub fn clickable(self) -> bool {
+        !matches!(self, SettingsHit::Search | SettingsHit::Select(_))
+    }
+}
+
 /// Where a settings tab's parts go inside its pane body.
 pub struct SettingsGeom {
     /// The left column.
@@ -419,50 +442,76 @@ impl App {
 
     // ---- mouse ----
 
-    pub(super) fn settings_press(&mut self, id: u32, x: f32, y: f32) {
-        let Some(body) = self.settings_body(id) else { return };
-        let Some(t) = self.panes.get(&id).and_then(|p| p.settings.as_ref()) else { return };
+    /// What a click at (x, y) in settings tab `id` would hit.
+    pub(super) fn settings_hit(&self, id: u32, x: f32, y: f32) -> Option<SettingsHit> {
+        let body = self.settings_body(id)?;
+        let t = self.panes.get(&id)?.settings.as_ref()?;
         let g = self.settings_geom(body, t);
+        if g.search.contains(x, y) {
+            return Some(SettingsHit::Search);
+        }
         if g.edit.contains(x, y) {
-            return self.open_file(&settings::ensure());
+            return Some(SettingsHit::Edit);
         }
         if let Some(&(s, _)) = g.sections.iter().find(|(_, r)| r.contains(x, y)) {
-            // Jump to the section: select its first setting, its heading at the top.
-            let shown = t.shown();
-            let Some(k) = shown.iter().position(|&i| FIELDS[i].section == s) else { return };
-            let Some(&(_, hr)) = g.items.iter().find(|(it, _)| *it == Item::Section(s)) else { return };
-            let max = (g.total - g.content.h).max(0.0);
-            let to = if k == 0 { 0.0 } else { (t.top + hr.y - g.content.y - self.px(8.0)).clamp(0.0, max) };
-            if let Some(t) = self.settings_mut(id) {
-                t.sel = k;
-                t.top = to;
-            }
-            return;
+            return Some(SettingsHit::Section(s));
         }
         if !g.content.contains(x, y) {
-            return;
+            return None;
         }
-        let shown = t.shown();
-        let hit = g.items.iter().find_map(|&(it, r)| match it {
-            Item::Field(i) if r.contains(x, y) => Some(i),
+        let (i, row) = g.items.iter().find_map(|&(it, r)| match it {
+            Item::Field(i) if r.contains(x, y) => Some((i, r)),
             _ => None,
-        });
-        let Some(i) = hit else { return };
-        if let Some(t) = self.settings_mut(id) {
-            t.sel = shown.iter().position(|&j| j == i).unwrap_or(0);
-        }
+        })?;
         // A stepper's buttons step; elsewhere on its row only selects.
         if let Kind::Number { .. } = FIELDS[i].kind {
-            let Some(&(_, row)) = g.items.iter().find(|(it, _)| *it == Item::Field(i)) else { return };
             let (minus, plus) = stepper_buttons(self, g.control(self, row, &FIELDS[i].kind));
-            if minus.contains(x, y) {
-                self.settings_step(i, -1.0);
+            return Some(if minus.contains(x, y) {
+                SettingsHit::Step(i, -1.0)
             } else if plus.contains(x, y) {
-                self.settings_step(i, 1.0);
-            }
-            return;
+                SettingsHit::Step(i, 1.0)
+            } else {
+                SettingsHit::Select(i)
+            });
         }
-        self.settings_activate(i);
+        Some(SettingsHit::Activate(i))
+    }
+
+    pub(super) fn settings_press(&mut self, id: u32, x: f32, y: f32) {
+        let Some(hit) = self.settings_hit(id, x, y) else { return };
+        let Some(t) = self.panes.get(&id).and_then(|p| p.settings.as_ref()) else { return };
+        let shown = t.shown();
+        let select = |app: &mut App, i: usize| {
+            if let Some(t) = app.settings_mut(id) {
+                t.sel = shown.iter().position(|&j| j == i).unwrap_or(0);
+            }
+        };
+        match hit {
+            SettingsHit::Search => {}
+            SettingsHit::Edit => self.open_file(&settings::ensure()),
+            SettingsHit::Section(s) => {
+                // Jump to the section: select its first setting, its heading at the top.
+                let Some(body) = self.settings_body(id) else { return };
+                let g = self.settings_geom(body, t);
+                let Some(k) = shown.iter().position(|&i| FIELDS[i].section == s) else { return };
+                let Some(&(_, hr)) = g.items.iter().find(|(it, _)| *it == Item::Section(s)) else { return };
+                let max = (g.total - g.content.h).max(0.0);
+                let to = if k == 0 { 0.0 } else { (t.top + hr.y - g.content.y - self.px(8.0)).clamp(0.0, max) };
+                if let Some(t) = self.settings_mut(id) {
+                    t.sel = k;
+                    t.top = to;
+                }
+            }
+            SettingsHit::Select(i) => select(self, i),
+            SettingsHit::Step(i, d) => {
+                select(self, i);
+                self.settings_step(i, d);
+            }
+            SettingsHit::Activate(i) => {
+                select(self, i);
+                self.settings_activate(i);
+            }
+        }
     }
 
     /// Wheel over a settings tab: `n` lines, positive = up.
