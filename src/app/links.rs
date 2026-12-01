@@ -169,7 +169,7 @@ impl App {
         match link {
             Link::Url(u) => open_external(&u),
             Link::File { path, .. } if path.is_dir() || is_web_page(&path) => {
-                open_external(&path.display().to_string())
+                open_external(&path.display().to_string());
             }
             Link::File { path, line, col } => {
                 let Some(view) = self.current.clone() else { return };
