@@ -40,7 +40,7 @@ impl App {
         // the outer option: not a candidate for being merged).
         type Todo = (PathBuf, String, Option<Option<String>>);
         let todo: Vec<(PathBuf, Vec<Todo>)> = self
-            .projects()
+            .folders()
             .map(|p| {
                 let wts = p.worktrees.iter().flatten().filter(|w| views.contains(&w.path)).map(|w| {
                     let candidate =
@@ -89,7 +89,7 @@ impl App {
     ) {
         // Gone or switched branch meanwhile: the verdict is about something else.
         let current =
-            self.projects().flat_map(|p| p.worktrees.iter().flatten()).any(|w| w.path == wt && w.branch == branch);
+            self.folders().flat_map(|p| p.worktrees.iter().flatten()).any(|w| w.path == wt && w.branch == branch);
         if !current {
             return;
         }

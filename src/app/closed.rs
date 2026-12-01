@@ -74,7 +74,7 @@ impl App {
         if let Some(m) = self.merged.get(view) {
             return Some(Origin { proj: m.proj.clone(), branch: m.branch.clone() });
         }
-        self.projects().find_map(|p| {
+        self.folders().find_map(|p| {
             let w = p.worktrees.iter().flatten().find(|w| w.path == view && !w.main)?;
             Some(Origin { proj: p.path.clone(), branch: w.branch.clone() })
         })

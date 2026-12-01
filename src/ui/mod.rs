@@ -7,8 +7,8 @@ mod settings;
 mod sidebar;
 
 use crate::app::{
-    ago, closed_ago, proj_key, subtree_end, ws_key, Action, AgentRow, App, Focus, Group, Pane, Panel, Prompt,
-    PromptKind, Row, State, TabHit, Tree, TreeRow, R,
+    ago, closed_ago, folder_key, subtree_end, Action, AgentRow, App, Focus, Group, Pane, Panel, Prompt, PromptKind,
+    Row, State, TabHit, Tree, TreeRow, R,
 };
 use crate::git::FileState;
 use crate::gpu::{Inst, COLOR, MASK, RECT};

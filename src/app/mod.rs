@@ -1,4 +1,4 @@
-//! App model and behaviour: workspaces → projects → worktrees, panes, keys, mouse, socket API.
+//! App model and behaviour: a tree of folders (git ones with worktrees), panes, keys, mouse, socket API.
 //!
 //! `App` is one struct; its behaviour is split by concern across the submodules, each adding an
 //! `impl App` block: `layout` (geometry), `pane` (terminals), `sidebar`, `agents` (agents panel), `explorer` (file panel),
@@ -119,7 +119,8 @@ pub enum Focus {
 }
 
 pub struct App {
-    pub workspaces: Vec<Workspace>,
+    /// The sidebar's top-level folders (its workspaces), each with its subtree.
+    pub roots: Vec<Folder>,
     pub views: HashMap<PathBuf, View>,
     pub panes: HashMap<u32, Pane>,
     next_id: u32,
@@ -255,7 +256,10 @@ impl App {
     pub fn new(tx: Tx, socket: PathBuf) -> Self {
         let default = || {
             let cwd = std::env::current_dir().unwrap_or_default();
-            config::Config { workspace: vec![config::WsCfg { path: None, projects: vec![cwd.display().to_string()] }] }
+            config::Config {
+                folder: vec![config::FolderCfg { path: config::tilde(&cwd), children: vec![] }],
+                workspace: vec![],
+            }
         };
         // A config we can't parse is left alone (not overwritten) until the user fixes it.
         let (cfg, config_error) = match config::load() {
@@ -270,18 +274,20 @@ impl App {
                 (default(), Some(e))
             }
         };
-        let mut workspaces: Vec<Workspace> = Vec::new();
-        for w in cfg.workspace {
-            let path = w.folder();
-            let path = std::fs::canonicalize(&path).unwrap_or(path);
-            let projects = w.projects.iter().filter_map(|p| Project::open(&config::expand(p))).collect();
-            workspaces.push(Workspace::new(path, projects, &workspaces));
+        if cfg.is_legacy() {
+            config::backup("pre-folders");
+        }
+        let mut roots = build_folders(cfg.into_folders(), true, &mut HashSet::new());
+        for i in 0..roots.len() {
+            let taken: Vec<&str> = roots[..i].iter().map(|f| f.name.as_str()).collect();
+            let name = unique_name(&roots[i].name, &taken);
+            roots[i].name = name;
         }
         let flash =
             config_error.as_ref().map(|e| (format!("config not loaded (changes won't be saved): {e}"), Instant::now()));
         let mut app = App {
             config_error,
-            workspaces,
+            roots,
             views: HashMap::new(),
             panes: HashMap::new(),
             next_id: 1,
@@ -473,38 +479,37 @@ impl App {
 
     // ---- persistence and watching ----
 
-    /// Persist workspaces and projects (not while the config on disk failed to load).
+    /// Persist the folder tree (not while the config on disk failed to load).
     fn save(&self) {
         if self.config_error.is_some() {
             return;
         }
-        let c = config::Config {
-            workspace: self
-                .workspaces
-                .iter()
-                .map(|w| config::WsCfg {
-                    path: Some(config::tilde(&w.path)),
-                    projects: w.projects.iter().map(|p| config::tilde(&p.path)).collect(),
-                })
-                .collect(),
-        };
-        config::save(&c);
+        fn cfg(f: &Folder) -> config::FolderCfg {
+            config::FolderCfg { path: config::tilde(&f.path), children: f.children.iter().map(cfg).collect() }
+        }
+        config::save(&config::Config { folder: self.roots.iter().map(cfg).collect(), workspace: vec![] });
     }
 
-    pub(super) fn projects(&self) -> impl Iterator<Item = &Project> {
-        self.workspaces.iter().flat_map(|w| &w.projects)
+    /// Every folder in the sidebar, depth first, with its depth.
+    pub fn flat(&self) -> Vec<(usize, &Folder)> {
+        flatten(&self.roots)
     }
 
-    /// Watch every project's git metadata, recount every worktree's behind, look for merged ones.
+    /// Every folder in the sidebar, depth first.
+    pub(super) fn folders(&self) -> impl Iterator<Item = &Folder> {
+        self.flat().into_iter().map(|(_, f)| f)
+    }
+
+    /// Watch every git folder's git metadata, recount every worktree's behind, look for merged ones.
     fn rewatch(&self) {
         self.set_git_watch();
         let wts: Vec<PathBuf> =
-            self.projects().flat_map(|p| p.worktrees.iter().flatten()).map(|w| w.path.clone()).collect();
+            self.folders().flat_map(|p| p.worktrees.iter().flatten()).map(|w| w.path.clone()).collect();
         self.refresh_refs(wts);
     }
 
     fn set_git_watch(&self) {
-        self.watcher.set(self.projects().flat_map(|p| git::watch_paths(&p.path)).collect());
+        self.watcher.set(self.folders().flat_map(|p| git::watch_paths(&p.path)).collect());
     }
 
     /// Re-read every project's worktrees and watch them (we changed them).
@@ -516,7 +521,7 @@ impl App {
     /// `None`), re-watch, and refresh their behind counts and the explorer's git colors.
     fn reload_git_in(&mut self, changed: Option<&[PathBuf]>) {
         let mut views: Vec<PathBuf> = Vec::new();
-        for p in self.workspaces.iter_mut().flat_map(|w| &mut w.projects) {
+        each_mut(&mut self.roots, &mut |p| {
             let hit =
                 changed.is_none_or(|c| git::common_dir(&p.path).is_some_and(|d| c.iter().any(|x| x.starts_with(&d))));
             if hit {
@@ -533,13 +538,13 @@ impl App {
                 views.push(p.path.clone());
                 views.extend(p.worktrees.iter().flatten().map(|w| w.path.clone()));
             }
-        }
+        });
         if views.is_empty() {
             return;
         }
         self.set_git_watch();
         let all: HashSet<PathBuf> =
-            self.projects().flat_map(|p| p.worktrees.iter().flatten()).map(|w| w.path.clone()).collect();
+            self.folders().flat_map(|p| p.worktrees.iter().flatten()).map(|w| w.path.clone()).collect();
         self.merged.retain(|k, _| all.contains(k));
         self.merge_keys.retain(|k, _| all.contains(k));
         let wts: Vec<PathBuf> = all.into_iter().filter(|w| views.contains(w)).collect();
@@ -551,22 +556,21 @@ impl App {
 
     // ---- views ----
 
-    /// (workspace, project, worktree) names for a view path; a workspace's own folder is all three.
+    /// (workspace, project, worktree) names for a view path: its top-level folder, the folder
+    /// it's a view of, and the branch (a folder that isn't a checkout: its name again).
     pub fn names(&self, view: &Path) -> (String, String, String) {
-        for ws in &self.workspaces {
-            for p in &ws.projects {
-                if p.path == view {
-                    let b = p.branch().unwrap_or(&p.name).to_string();
-                    return (ws.name.clone(), p.name.clone(), b);
-                }
-                if let Some(wt) = p.worktrees.iter().flatten().find(|w| w.path == view) {
-                    return (ws.name.clone(), p.name.clone(), wt.branch.clone());
-                }
+        let mut root = "";
+        for (d, f) in self.flat() {
+            if d == 0 {
+                root = &f.name;
             }
-        }
-        // A workspace's own folder (a project at the same path wins, above).
-        if let Some(ws) = self.workspaces.iter().find(|w| w.path == view) {
-            return (ws.name.clone(), ws.name.clone(), ws.name.clone());
+            if f.path == view {
+                let b = f.branch().unwrap_or(&f.name).to_string();
+                return (root.to_string(), f.name.clone(), b);
+            }
+            if let Some(wt) = f.worktrees.iter().flatten().find(|w| w.path == view) {
+                return (root.to_string(), f.name.clone(), wt.branch.clone());
+            }
         }
         let n = util::file_name(view);
         (String::new(), n.clone(), n)
@@ -764,4 +768,26 @@ impl App {
             .chain(self.waits_deadline())
             .min()
     }
+}
+
+/// The folders of a config list. One that's gone from disk is dropped, unless it's top-level or
+/// has children: then it stays, so they (and the config) aren't lost. A folder listed twice keeps
+/// its first place (`seen`: the paths placed so far).
+fn build_folders(cfgs: Vec<config::FolderCfg>, top: bool, seen: &mut HashSet<PathBuf>) -> Vec<Folder> {
+    let mut out = Vec::new();
+    for c in cfgs {
+        let path = config::expand(&c.path);
+        let opened = Folder::open(&path);
+        if !seen.insert(opened.as_ref().map_or_else(|| path.clone(), |f| f.path.clone())) {
+            continue;
+        }
+        let children = build_folders(c.children, false, seen);
+        let f = match opened {
+            Some(f) => f,
+            None if top || !children.is_empty() => Folder::missing(path),
+            None => continue,
+        };
+        out.push(Folder { children, ..f });
+    }
+    out
 }

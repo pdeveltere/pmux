@@ -203,14 +203,11 @@ impl App {
             }
             Some(NamedKey::Tab) => {
                 match &p.kind {
-                    // A new project's name is relative to its workspace's folder.
-                    PromptKind::AddProject(ws) if !p.input.starts_with(['/', '~']) => {
-                        if let Some(w) = self.ws_index(ws) {
-                            let root =
-                                format!("{}/", self.workspaces[w].path.display().to_string().trim_end_matches('/'));
-                            let done = complete_dir(&format!("{root}{}", p.input));
-                            p.set(done.strip_prefix(&root).map_or_else(|| p.input.clone(), str::to_string));
-                        }
+                    // A new folder's name is relative to its parent folder.
+                    PromptKind::AddProject(parent) if !p.input.starts_with(['/', '~']) => {
+                        let root = format!("{}/", parent.display().to_string().trim_end_matches('/'));
+                        let done = complete_dir(&format!("{root}{}", p.input));
+                        p.set(done.strip_prefix(&root).map_or_else(|| p.input.clone(), str::to_string));
                     }
                     PromptKind::AddProject(_) | PromptKind::NewWorkspace => p.set(complete_dir(&p.input)),
                     PromptKind::NewWorktree(_) | PromptKind::Rename(_) => {}
@@ -259,10 +256,10 @@ impl App {
             return;
         }
         let r = match p.kind {
-            // By name: the workspace may have moved (or gone) while the prompt was open.
-            PromptKind::AddProject(ws) => match self.ws_index(&ws) {
-                Some(w) => self.new_project(w, input).map(|name| format!("added {name}")),
-                None => Err(format!("workspace {ws} no longer exists")),
+            // By path: the folder may have moved (or gone) while the prompt was open.
+            PromptKind::AddProject(parent) => match self.folder_at(&parent) {
+                Some(_) => self.new_project(&parent, input).map(|name| format!("added {name}")),
+                None => Err("that folder is no longer in the sidebar".into()),
             },
             PromptKind::NewWorkspace => self.add_workspace(input).map(|name| format!("added workspace {name}")),
             PromptKind::NewWorktree(proj) => return self.add_worktree(&proj, input),

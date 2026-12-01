@@ -1,6 +1,8 @@
-//! Sidebar: the workspace → project → worktree tree, its keys, reordering, adding and closing.
+//! Sidebar: the folder tree (top-level folders are workspaces; git folders list their linked
+//! worktrees), its keys, reordering, adding and closing.
 use super::{
-    proj_key, subtree_end, ws_key, App, Close, Drop, Ev, Focus, Project, Prompt, PromptKind, Removal, Row, Workspace,
+    flat_subtree_end, folder_key, parent_of, sibling_index, subtree_end, take, unique_name, App, Close, Drop, Ev,
+    Focus, Folder, Prompt, PromptKind, Removal, Row,
 };
 use crate::api::Reply;
 use crate::{config, git, input};
@@ -12,62 +14,61 @@ impl App {
     /// The visible sidebar rows, top to bottom.
     pub fn rows(&self) -> Vec<Row> {
         let mut out = Vec::new();
-        // The row being typed in, if any: first under the parent it adds to.
+        // The row being typed in, if any: first under the folder it adds to.
         let inline = self.prompt.as_ref().filter(|p| p.inline).map(|p| &p.kind);
-        for (wi, ws) in self.workspaces.iter().enumerate() {
-            out.push(Row::Ws(wi));
-            if self.folded.contains(&ws_key(&ws.name)) {
+        // Rows deeper than this are inside a folded folder.
+        let mut hide_below: Option<usize> = None;
+        for (i, (d, f)) in self.flat().into_iter().enumerate() {
+            match hide_below {
+                Some(h) if d > h => continue,
+                _ => hide_below = None,
+            }
+            out.push(Row::Folder(i, d));
+            if matches!(inline, Some(PromptKind::AddProject(p) | PromptKind::NewWorktree(p)) if *p == f.path) {
+                out.push(Row::New(i, d + 1));
+            }
+            if self.folded.contains(&folder_key(&f.path)) {
+                hide_below = Some(d);
                 continue;
             }
-            if matches!(inline, Some(PromptKind::AddProject(name)) if *name == ws.name) {
-                out.push(Row::New(wi, 1));
-            }
-            for (pi, p) in ws.projects.iter().enumerate() {
-                out.push(Row::Proj(wi, pi));
-                if matches!(inline, Some(PromptKind::NewWorktree(path)) if *path == p.path) {
-                    out.push(Row::New(wi, 2));
-                }
-                if !self.folded.contains(&proj_key(&p.path)) {
-                    out.extend(p.listed().map(|(ti, _)| Row::Wt(wi, pi, ti)));
-                }
-            }
+            out.extend(f.listed().map(|(t, _)| Row::Wt(i, t, d + 1)));
         }
         out
     }
 
-    pub(super) fn project(&self, w: usize, p: usize) -> &Project {
-        &self.workspaces[w].projects[p]
+    /// Folder `i` of `flat()`.
+    pub(super) fn folder(&self, i: usize) -> Option<&Folder> {
+        self.flat().get(i).map(|(_, f)| *f)
     }
 
-    /// The view a row opens (a workspace's: its own folder).
+    /// The folder at `path`, anywhere in the tree.
+    pub(super) fn folder_at(&self, path: &Path) -> Option<&Folder> {
+        self.folders().find(|f| f.path == path)
+    }
+
+    /// The view a row opens.
     pub fn row_view(&self, r: Row) -> Option<PathBuf> {
         match r {
-            Row::Ws(wi) => Some(self.workspaces[wi].path.clone()),
-            Row::Proj(wi, pi) => Some(self.project(wi, pi).path.clone()),
-            Row::Wt(wi, pi, ti) => Some(self.project(wi, pi).worktrees.as_ref()?[ti].path.clone()),
+            Row::Folder(i, _) => Some(self.folder(i)?.path.clone()),
+            Row::Wt(i, t, _) => Some(self.folder(i)?.worktrees.as_ref()?.get(t)?.path.clone()),
             Row::New(..) => None,
         }
     }
 
     /// The fold key of a row that can fold.
-    fn fold_key(&self, row: Row) -> Option<String> {
+    pub(super) fn fold_key(&self, row: Row) -> Option<String> {
         match row {
-            Row::Ws(w) if !self.workspaces[w].projects.is_empty() => Some(ws_key(&self.workspaces[w].name)),
-            Row::Proj(w, p) if self.project(w, p).has_linked() => Some(proj_key(&self.project(w, p).path)),
+            Row::Folder(i, _) => self.folder(i).filter(|f| f.can_fold()).map(|f| folder_key(&f.path)),
             _ => None,
         }
     }
 
     fn row_valid(&self, row: Row) -> bool {
         match row {
-            Row::Ws(w) => w < self.workspaces.len(),
-            Row::Proj(w, p) => self.workspaces.get(w).is_some_and(|ws| p < ws.projects.len()),
-            Row::Wt(w, p, t) => self
-                .workspaces
-                .get(w)
-                .and_then(|ws| ws.projects.get(p))
-                .and_then(|pr| pr.worktrees.as_ref())
-                .is_some_and(|v| t < v.len()),
+            Row::Folder(..) => self.row_view(row).is_some(),
+            Row::Wt(i, t, _) => {
+                self.folder(i).and_then(|f| f.worktrees.as_ref()).is_some_and(|v| v.get(t).is_some_and(|w| !w.main))
+            }
             Row::New(..) => false,
         }
     }
@@ -78,37 +79,34 @@ impl App {
         }
     }
 
-    /// Workspace by name.
-    pub(super) fn ws_index(&self, name: &str) -> Option<usize> {
-        self.workspaces.iter().position(|w| w.name == name)
-    }
-
-    /// (workspace, project) of the project at `path`.
-    pub(super) fn proj_index(&self, path: &Path) -> Option<(usize, usize)> {
-        self.workspaces
-            .iter()
-            .enumerate()
-            .find_map(|(w, ws)| ws.projects.iter().position(|p| p.path == path).map(|p| (w, p)))
-    }
-
-    /// The close target for a workspace or project row.
-    fn close_of(&self, row: Row) -> Option<Close> {
-        match row {
-            Row::Ws(w) => Some(Close::Workspace(self.workspaces[w].name.clone())),
-            Row::Proj(w, p) => Some(Close::Project(self.project(w, p).path.clone())),
-            Row::Wt(..) | Row::New(..) => None,
+    /// Select the row of the folder at `path`.
+    fn select_folder(&mut self, path: &Path) {
+        let rows = self.rows();
+        let flat = self.flat();
+        if let Some(i) = rows.iter().position(|r| matches!(r, Row::Folder(f, _) if flat[*f].1.path == path)) {
+            self.sel = i;
         }
     }
 
-    /// The workspace of the selected row.
-    fn selected_ws(&self) -> Option<usize> {
-        self.rows().get(self.sel).map(|r| r.ws())
+    /// Top-level folder by name.
+    pub(super) fn ws_index(&self, name: &str) -> Option<usize> {
+        self.roots.iter().position(|w| w.name == name)
     }
 
-    /// The workspace holding a view.
+    /// The selected row's folder.
+    fn selected_folder(&self) -> Option<PathBuf> {
+        let r = *self.rows().get(self.sel)?;
+        Some(self.folder(r.folder())?.path.clone())
+    }
+
+    /// The top-level folder holding a view.
     pub(super) fn ws_of(&self, view: &Path) -> Option<usize> {
-        let name = self.names(view).0;
-        self.workspaces.iter().position(|w| w.name == name)
+        self.roots.iter().position(|r| r.view_paths().iter().any(|v| v == view))
+    }
+
+    /// The deepest folder whose own folder holds `dir` (by path, not by tree position).
+    pub(super) fn folder_containing(&self, dir: &Path) -> Option<&Folder> {
+        self.folders().filter(|f| dir.starts_with(&f.path)).max_by_key(|f| f.path.as_os_str().len())
     }
 
     /// Click (or release without a drag): open the row's view.
@@ -141,21 +139,19 @@ impl App {
         } else if is(NamedKey::ArrowRight, 'l') && folded {
             self.toggle_fold(fold_key.unwrap());
         } else if is(NamedKey::ArrowRight, 'l') || named == Some(NamedKey::Enter) {
-            // Enter opens, or folds/unfolds a workspace; → only unfolds (handled above).
-            match self.row_view(row) {
-                Some(v) => self.open_view(v),
-                None => {
-                    if let Some(f) = fold_key.filter(|_| named == Some(NamedKey::Enter)) {
-                        self.toggle_fold(f);
-                    }
-                }
+            if let Some(v) = self.row_view(row) {
+                self.open_view(v);
             }
         } else if is(NamedKey::ArrowLeft, 'h') {
             // ← folds, or goes to the parent row.
             match (row, fold_key) {
                 (_, Some(f)) if !folded => self.toggle_fold(f),
-                (Row::Proj(w, _), _) => self.select_row(Row::Ws(w)),
-                (Row::Wt(w, p, _), _) => self.select_row(Row::Proj(w, p)),
+                (Row::Folder(i, d), _) => {
+                    if let Some(p) = parent_of(&self.flat(), i) {
+                        self.select_row(Row::Folder(p, d - 1));
+                    }
+                }
+                (Row::Wt(i, _, d), _) => self.select_row(Row::Folder(i, d - 1)),
                 _ => {}
             }
         } else if matches!(named, Some(NamedKey::Escape | NamedKey::Tab)) {
@@ -163,17 +159,18 @@ impl App {
                 self.focus = Focus::Panes;
             }
         } else {
+            let git_folder = self.folder(row.folder()).filter(|f| f.worktrees.is_some()).map(|f| f.path.clone());
             match (ch, row) {
-                (Some('a'), _) => self.prompt_add_project(Some(row.ws())),
+                (Some('a'), _) => self.prompt_add_project(self.folder(row.folder()).map(|f| f.path.clone())),
                 (Some('W'), _) => self.prompt_new_workspace(),
-                (Some('w'), Row::Proj(w, p) | Row::Wt(w, p, _)) if self.project(w, p).worktrees.is_some() => {
-                    self.prompt_new_worktree(self.project(w, p).path.clone());
+                (Some('w'), Row::Folder(..) | Row::Wt(..)) if git_folder.is_some() => {
+                    self.prompt_new_worktree(git_folder.unwrap());
                 }
-                (Some('w'), _) => self.say("not a git project"),
-                (Some('x'), Row::Wt(..)) => self.say("x closes a project or workspace; right-click deletes a worktree"),
-                (Some('x'), _) => {
-                    if let Some(c) = self.close_of(row) {
-                        self.request_close(c);
+                (Some('w'), _) => self.say("not a git folder"),
+                (Some('x'), Row::Wt(..)) => self.say("x closes a folder; right-click deletes a worktree"),
+                (Some('x'), Row::Folder(i, _)) => {
+                    if let Some(f) = self.folder(i) {
+                        self.request_close(Close::Folder(f.path.clone()));
                     }
                 }
                 (Some('q'), _) => self.quit = true,
@@ -184,69 +181,93 @@ impl App {
 
     // ---- reorder by drag ----
 
-    /// Drop target for dragging `row` with the mouse at screen y: workspaces reorder among themselves,
-    /// projects reorder within or move across workspaces.
+    /// Drop target for dragging folder row `row` with the mouse at screen y: (where it lands, row
+    /// boundary the indicator line sits on, tree level of the line). A folder keeps its depth: it
+    /// moves among the folders at its level, possibly under another parent.
     pub(super) fn drop_target(&self, row: Row, y: f32) -> Option<(Drop, usize, usize)> {
+        let Row::Folder(_, depth) = row else { return None };
         let rows = self.rows();
         let n = rows.len();
         if n == 0 {
             return None;
         }
+        let flat = self.flat();
         let pos = self.sidebar_tree(n).pos_at(y);
         let idx = (pos.floor().max(0.0) as usize).min(n - 1);
-        // Row block [start, end): the row plus everything nested under it.
-        let block = |start: usize| (start, subtree_end(&rows, start));
-        let before = |(s, e): (usize, usize)| pos < (s + e) as f32 / 2.0;
-        match row {
-            Row::Ws(_) => {
-                let w = rows[idx].ws();
-                let b = block(rows.iter().position(|r| *r == Row::Ws(w))?);
-                Some(if before(b) { (Drop::Ws(w), b.0, 0) } else { (Drop::Ws(w + 1), b.1, 0) })
-            }
-            Row::Proj(..) => match rows[idx] {
-                // Upper half of a workspace row: end of the workspace above; lower half: top of this one.
-                Row::Ws(w) if w > 0 && pos < idx as f32 + 0.5 => {
-                    Some((Drop::Proj(w - 1, self.workspaces[w - 1].projects.len()), idx, 1))
-                }
-                Row::Ws(w) => Some((Drop::Proj(w, 0), idx + 1, 1)),
-                Row::Proj(w, p) | Row::Wt(w, p, _) => {
-                    let b = block(rows.iter().position(|r| *r == Row::Proj(w, p))?);
-                    Some(if before(b) { (Drop::Proj(w, p), b.0, 1) } else { (Drop::Proj(w, p + 1), b.1, 1) })
-                }
-                Row::New(..) => None,
-            },
-            Row::Wt(..) | Row::New(..) => None,
+        let row_of = |f: usize| rows.iter().position(|r| *r == Row::Folder(f, flat[f].0));
+        let hovered = match rows[idx] {
+            Row::Folder(f, _) | Row::Wt(f, _, _) => f,
+            Row::New(..) => return None,
+        };
+        // Over the row of a would-be parent: into it, first.
+        if flat[hovered].0 + 1 == depth {
+            let p = &flat[hovered].1.path;
+            return Some((Drop { parent: Some(p.clone()), index: 0 }, row_of(hovered)? + 1, depth));
+        }
+        // Else beside the folder at the dragged one's depth that holds the hovered row.
+        let mut at = hovered;
+        while flat[at].0 > depth {
+            at = parent_of(&flat, at)?;
+        }
+        if flat[at].0 != depth {
+            return None;
+        }
+        let parent = parent_of(&flat, at).map(|p| flat[p].1.path.clone());
+        let start = row_of(at)?;
+        let end = subtree_end(&rows, start);
+        let si = sibling_index(&flat, at);
+        Some(if pos < (start + end) as f32 / 2.0 {
+            (Drop { parent, index: si }, start, depth)
+        } else {
+            (Drop { parent, index: si + 1 }, end, depth)
+        })
+    }
+
+    pub(super) fn drop_row(&mut self, row: Row, to: &Drop) {
+        let Row::Folder(i, _) = row else { return };
+        let Some(path) = self.folder(i).map(|f| f.path.clone()) else { return };
+        // Not into itself or below it.
+        if to.parent.as_ref().is_some_and(|p| self.is_under(p, &path)) {
+            return;
+        }
+        if to.parent.as_ref().is_some_and(|p| self.folder_at(p).is_none()) {
+            return self.say("that folder is no longer in the sidebar");
+        }
+        let Some((f, from_parent, from)) = take(&mut self.roots, &path) else { return };
+        let index = if from_parent == to.parent && to.index > from { to.index - 1 } else { to.index };
+        let list = self.children_mut(to.parent.as_deref()).expect("parent checked above");
+        let index = index.min(list.len());
+        list.insert(index, f);
+        self.name_roots();
+        self.select_folder(&path);
+        self.save();
+        self.dirty = true;
+    }
+
+    /// Whether the folder at `path` is `ancestor` or in its subtree.
+    fn is_under(&self, path: &Path, ancestor: &Path) -> bool {
+        let flat = self.flat();
+        let Some(a) = flat.iter().position(|(_, f)| f.path == ancestor) else { return false };
+        flat[a..flat_subtree_end(&flat, a)].iter().any(|(_, f)| f.path == path)
+    }
+
+    /// The children of the folder at `parent`, or the top-level list.
+    fn children_mut(&mut self, parent: Option<&Path>) -> Option<&mut Vec<Folder>> {
+        match parent {
+            None => Some(&mut self.roots),
+            Some(p) => super::find_mut(&mut self.roots, p).map(|f| &mut f.children),
         }
     }
 
-    pub(super) fn drop_row(&mut self, row: Row, to: Drop) {
-        if !self.row_valid(row) {
-            return;
+    /// Top-level folders are named after their folder, unique among themselves; others just after
+    /// their folder (a folder moved up or down the tree gets the right kind of name).
+    fn name_roots(&mut self) {
+        super::each_mut(&mut self.roots, &mut |f| f.name = crate::util::file_name(&f.path));
+        for i in 0..self.roots.len() {
+            let taken: Vec<&str> = self.roots[..i].iter().map(|f| f.name.as_str()).collect();
+            let name = unique_name(&self.roots[i].name, &taken);
+            self.roots[i].name = name;
         }
-        let moved = match (row, to) {
-            (Row::Ws(from), Drop::Ws(to)) if to <= self.workspaces.len() => {
-                let ws = self.workspaces.remove(from);
-                let to = if to > from { to - 1 } else { to };
-                self.workspaces.insert(to, ws);
-                Row::Ws(to)
-            }
-            (Row::Proj(fw, fp), Drop::Proj(tw, tp))
-                if tw < self.workspaces.len() && tp <= self.workspaces[tw].projects.len() =>
-            {
-                let path = &self.project(fw, fp).path;
-                if tw != fw && self.workspaces[tw].projects.iter().any(|p| &p.path == path) {
-                    return self.say(format!("already in workspace {}", self.workspaces[tw].name));
-                }
-                let pr = self.workspaces[fw].projects.remove(fp);
-                let tp = if tw == fw && tp > fp { tp - 1 } else { tp };
-                self.workspaces[tw].projects.insert(tp, pr);
-                Row::Proj(tw, tp)
-            }
-            _ => return,
-        };
-        self.select_row(moved);
-        self.save();
-        self.dirty = true;
     }
 
     // ---- adding ----
@@ -255,13 +276,14 @@ impl App {
         self.prompt = Some(Prompt::new(PromptKind::NewWorkspace, "New workspace folder", "~/"));
     }
 
-    /// The header's +: a workspace at `~` at the top, opened right away (an existing one moves up).
+    /// The header's +: a top-level folder at `~`, opened right away (an existing one moves up).
     pub(super) fn add_home_workspace(&mut self) {
         let home = std::fs::canonicalize(config::home()).unwrap_or_else(|_| config::home());
-        match self.workspaces.iter().position(|w| w.path == home) {
+        match self.roots.iter().position(|w| w.path == home) {
             Some(i) => {
-                let ws = self.workspaces.remove(i);
-                self.workspaces.insert(0, ws);
+                let ws = self.roots.remove(i);
+                self.roots.insert(0, ws);
+                self.name_roots();
                 self.save();
                 self.dirty = true;
             }
@@ -274,14 +296,27 @@ impl App {
         self.open_view(home);
     }
 
-    /// Type the new worktree's branch in a new row under its project.
-    pub(super) fn prompt_new_worktree(&mut self, project: PathBuf) {
-        let Some((w, _)) = self.proj_index(&project) else {
-            return self.say("that project is no longer in the sidebar");
-        };
-        self.folded.remove(&ws_key(&self.workspaces[w].name));
-        self.folded.remove(&proj_key(&project));
-        self.start_inline(PromptKind::NewWorktree(project));
+    /// Type the new worktree's branch in a new row under its folder.
+    pub(super) fn prompt_new_worktree(&mut self, folder: PathBuf) {
+        if self.folder_at(&folder).is_none() {
+            return self.say("that folder is no longer in the sidebar");
+        }
+        self.unfold_to(&folder);
+        self.start_inline(PromptKind::NewWorktree(folder));
+    }
+
+    /// Unfold the folder at `path` and every folder above it.
+    fn unfold_to(&mut self, path: &Path) {
+        let flat = self.flat();
+        let mut at = flat.iter().position(|(_, f)| f.path == path);
+        let mut keys = Vec::new();
+        while let Some(i) = at {
+            keys.push(folder_key(&flat[i].1.path));
+            at = parent_of(&flat, i);
+        }
+        for k in keys {
+            self.folded.remove(&k);
+        }
     }
 
     /// Open an inline prompt: its row appears in the tree, selected (so it scrolls into view).
@@ -299,82 +334,77 @@ impl App {
         if !p.inline {
             return;
         }
-        let parent = match &p.kind {
-            PromptKind::AddProject(ws) => self.ws_index(ws).map(Row::Ws),
-            PromptKind::NewWorktree(proj) => self.proj_index(proj).map(|(w, p)| Row::Proj(w, p)),
-            PromptKind::NewWorkspace => None,
-            PromptKind::Rename(_) => return,
-        };
-        match parent {
-            Some(r) => self.select_row(r),
-            None => self.sel = self.sel.min(self.rows().len().saturating_sub(1)),
+        match &p.kind {
+            PromptKind::AddProject(f) | PromptKind::NewWorktree(f) => self.select_folder(f),
+            PromptKind::NewWorkspace => self.sel = self.sel.min(self.rows().len().saturating_sub(1)),
+            PromptKind::Rename(_) => {}
         }
     }
 
-    /// Add a project to workspace `w` (default: the selected row's workspace, else the last one).
-    pub(super) fn prompt_add_project(&mut self, w: Option<usize>) {
-        let w = match w.or_else(|| self.selected_ws()).or(self.workspaces.len().checked_sub(1)) {
-            Some(w) => w,
-            None => {
-                // No workspace yet: make one at ~ so the project has a home.
-                if let Err(e) = self.add_workspace("~") {
-                    return self.say(e);
+    /// Add a folder under `parent` (default: the selected row's folder, else the last top-level one).
+    pub(super) fn prompt_add_project(&mut self, parent: Option<PathBuf>) {
+        let parent =
+            match parent.or_else(|| self.selected_folder()).or_else(|| self.roots.last().map(|f| f.path.clone())) {
+                Some(p) => p,
+                None => {
+                    // No folder yet: make one at ~ so the new one has a home.
+                    match self.add_workspace("~") {
+                        Ok(_) => self.roots[0].path.clone(),
+                        Err(e) => return self.say(e),
+                    }
                 }
-                0
-            }
-        };
-        let name = self.workspaces[w].name.clone();
-        self.folded.remove(&ws_key(&name));
-        self.start_inline(PromptKind::AddProject(name));
+            };
+        self.unfold_to(&parent);
+        self.start_inline(PromptKind::AddProject(parent));
     }
 
-    /// The inline new project `name`: a folder in workspace `w`'s (or an absolute / `~` path), made
-    /// if it doesn't exist yet.
-    pub(super) fn new_project(&mut self, w: usize, name: &str) -> Result<String, String> {
+    /// The inline new folder `name` under `parent`: a folder in `parent`'s (or an absolute / `~`
+    /// path), made if it doesn't exist yet.
+    pub(super) fn new_project(&mut self, parent: &Path, name: &str) -> Result<String, String> {
         let name = name.trim();
-        let dir = if name.starts_with(['/', '~']) { config::expand(name) } else { self.workspaces[w].path.join(name) };
+        let dir = if name.starts_with(['/', '~']) { config::expand(name) } else { parent.join(name) };
         if !dir.exists() {
             std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", config::tilde(&dir)))?;
         }
-        self.add_project(w, &dir.display().to_string())
+        self.add_project(Some(parent), &dir.display().to_string())
     }
 
-    /// Add folder `dir` as a workspace at the top, named after it ("api 2" when "api" is taken); its name.
+    /// Add folder `dir` at the top of the sidebar, as a workspace; its name.
     pub(super) fn add_workspace(&mut self, dir: &str) -> Result<String, String> {
-        let path = std::fs::canonicalize(config::expand(dir.trim()))
-            .ok()
-            .filter(|p| p.is_dir())
-            .ok_or_else(|| format!("not a directory: {dir}"))?;
-        if let Some(ws) = self.workspaces.iter().find(|w| w.path == path) {
-            return Err(format!("{} is already a workspace", ws.name));
-        }
-        let ws = Workspace::new(path, vec![], &self.workspaces);
-        let name = ws.name.clone();
-        self.workspaces.insert(0, ws);
-        self.select_row(Row::Ws(0));
-        self.save();
-        self.dirty = true;
+        let name = self.insert_folder(None, 0, dir)?;
+        self.select_row(Row::Folder(0, 0));
         Ok(name)
     }
 
-    pub(super) fn add_project(&mut self, w: usize, dir: &str) -> Result<String, String> {
-        let Some(proj) = Project::open(&config::expand(dir.trim())) else {
+    /// Add folder `dir` as the last child of `parent` (`None`: the last top-level folder); its name.
+    pub(super) fn add_project(&mut self, parent: Option<&Path>, dir: &str) -> Result<String, String> {
+        let at = self.children_mut(parent).map(|l| l.len()).ok_or("that folder is no longer in the sidebar")?;
+        let name = self.insert_folder(parent, at, dir)?;
+        if let Some(p) = parent {
+            self.folded.remove(&folder_key(p));
+        }
+        let path = std::fs::canonicalize(config::expand(dir.trim())).unwrap_or_default();
+        self.select_folder(&path);
+        Ok(name)
+    }
+
+    /// Put folder `dir` at `index` among `parent`'s children; its name. Each folder is in the tree
+    /// once.
+    fn insert_folder(&mut self, parent: Option<&Path>, index: usize, dir: &str) -> Result<String, String> {
+        let Some(f) = Folder::open(&config::expand(dir.trim())) else {
             return Err(format!("not a directory: {dir}"));
         };
-        if w >= self.workspaces.len() {
-            return Err("no such workspace".into());
+        if let Some(have) = self.folder_at(&f.path) {
+            return Err(format!("{} is already in the sidebar", have.name));
         }
-        if let Some(ws) = self.workspaces.iter().find(|ws| ws.projects.iter().any(|p| p.path == proj.path)) {
-            return Err(format!("{} is already in workspace {}", proj.name, ws.name));
-        }
-        let name = proj.name.clone();
-        self.workspaces[w].projects.push(proj);
-        self.folded.remove(&ws_key(&self.workspaces[w].name));
-        self.select_row(Row::Proj(w, self.workspaces[w].projects.len() - 1));
+        let path = f.path.clone();
+        let list = self.children_mut(parent).ok_or("that folder is no longer in the sidebar")?;
+        list.insert(index.min(list.len()), f);
+        self.name_roots();
         self.save();
         self.rewatch();
         self.dirty = true;
-        Ok(name)
+        Ok(self.folder_at(&path).map(|f| f.name.clone()).unwrap_or_default())
     }
 
     /// Create a worktree for a new or existing branch, off the UI thread (a checkout of a big
@@ -397,19 +427,14 @@ impl App {
         }
     }
 
-    // ---- closing (workspaces / projects: sidebar only, files are never touched) ----
+    // ---- closing (folders: sidebar only, files are never touched) ----
 
     /// (display name, views it covers, panes open in them); `None` when it's gone from the sidebar.
     pub(super) fn close_info(&self, c: &Close) -> Option<(String, Vec<PathBuf>, usize)> {
         let (name, paths) = match c {
-            Close::Workspace(n) => {
-                let ws = &self.workspaces[self.ws_index(n)?];
-                (format!("workspace {}", ws.name), ws.view_paths())
-            }
-            Close::Project(path) => {
-                let (w, p) = self.proj_index(path)?;
-                let pr = self.project(w, p);
-                (format!("project {}", pr.name), pr.view_paths())
+            Close::Folder(path) => {
+                let f = self.folder_at(path)?;
+                (f.name.clone(), f.view_paths())
             }
             Close::Worktree(_, wt) => (format!("worktree {}", self.names(wt).2), vec![wt.clone()]),
         };
@@ -417,7 +442,7 @@ impl App {
         Some((name, paths, n))
     }
 
-    /// Close right away, never asking: a workspace or project only leaves the sidebar (its panes close, files
+    /// Close right away, never asking: a folder only leaves the sidebar (its panes close, files
     /// stay); a worktree is removed with `--force`, uncommitted and untracked files and all.
     pub(super) fn request_close(&mut self, c: Close) {
         let Some((name, _, _)) = self.close_info(&c) else { return self.say("that's no longer in the sidebar") };
@@ -426,7 +451,7 @@ impl App {
             Close::Worktree(proj, wt) => {
                 self.start_removal(Removal { proj, wt, name, force: true, reply: None, auto: None });
             }
-            c => self.close(c),
+            c @ Close::Folder(_) => self.close(c),
         }
     }
 
@@ -438,17 +463,10 @@ impl App {
             Close::Worktree(proj, wt) => {
                 self.start_removal(Removal { proj, wt, name, force: true, reply: None, auto: None });
             }
-            Close::Workspace(n) => {
-                if let Some(w) = self.ws_index(&n) {
-                    let ws = self.workspaces.remove(w);
-                    self.folded.remove(&ws_key(&ws.name));
-                    self.closed_tree(format!("closed {name}"));
-                }
-            }
-            Close::Project(path) => {
-                if let Some((w, p)) = self.proj_index(&path) {
-                    let pr = self.workspaces[w].projects.remove(p);
-                    self.folded.remove(&proj_key(&pr.path));
+            Close::Folder(path) => {
+                if take(&mut self.roots, &path).is_some() {
+                    self.folded.remove(&folder_key(&path));
+                    self.name_roots();
                     self.closed_tree(format!("closed {name}"));
                 }
             }
@@ -527,7 +545,7 @@ impl App {
         self.dirty = true;
     }
 
-    /// After removing a workspace or project from the tree.
+    /// After removing a folder from the tree.
     fn closed_tree(&mut self, msg: String) {
         self.save();
         self.rewatch();

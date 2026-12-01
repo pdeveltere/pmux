@@ -123,64 +123,65 @@ impl App {
                 Err(e) => Reply::err(e),
             },
             ["ws", "rm", name, ..] => match self.ws_index(name) {
-                Some(_) => self.api_close(Close::Workspace(name.to_string()), force),
+                Some(w) => self.api_close(Close::Folder(self.roots[w].path.clone()), force),
                 None => Reply::err(format!("no workspace {name}")),
             },
             ["project", "add", dir, rest @ ..] => {
-                let w = match rest {
-                    ["-w", ws, ..] => self.workspaces.iter().position(|w| w.name == *ws),
-                    _ => me
-                        .and_then(|id| self.panes.get(&id))
-                        .and_then(|p| self.ws_of(&p.view))
-                        .or(self.workspaces.len().checked_sub(1)),
+                // Under: the workspace named with -w; else the deepest folder holding it; else the
+                // caller's workspace; else the last one.
+                let target = std::fs::canonicalize(config::expand(dir)).ok();
+                let parent = match rest {
+                    ["-w", ws, ..] => self.ws_index(ws).map(|w| self.roots[w].path.clone()),
+                    _ => target
+                        .as_ref()
+                        .and_then(|t| self.folder_containing(t.parent()?))
+                        .map(|f| f.path.clone())
+                        .or_else(|| {
+                            me.and_then(|id| self.panes.get(&id))
+                                .and_then(|p| self.ws_of(&p.view))
+                                .map(|w| self.roots[w].path.clone())
+                        })
+                        .or_else(|| self.roots.last().map(|f| f.path.clone())),
                 };
-                let Some(w) = w else { return Reply::err("no such workspace (create one: pmux ws new <name>)") };
-                match self.add_project(w, dir) {
-                    Ok(name) => Reply::ok(format!("added {name} to {}", self.workspaces[w].name)),
+                let Some(parent) = parent else {
+                    return Reply::err("no such workspace (create one: pmux ws new <dir>)");
+                };
+                match self.add_project(Some(&parent), dir) {
+                    Ok(name) => Reply::ok(format!("added {name} to {}", config::tilde(&parent))),
                     Err(e) => Reply::err(e),
                 }
             }
             ["project", "rm", t, ..] => {
                 let path = std::fs::canonicalize(config::expand(t)).ok();
                 let hit =
-                    self.projects().find(|p| Some(&p.path) == path.as_ref() || p.name == *t).map(|p| p.path.clone());
+                    self.folders().find(|p| Some(&p.path) == path.as_ref() || p.name == *t).map(|p| p.path.clone());
                 match hit {
-                    Some(p) => self.api_close(Close::Project(p), force),
-                    None => Reply::err(format!("no project {t}")),
+                    Some(p) => self.api_close(Close::Folder(p), force),
+                    None => Reply::err(format!("no folder {t}")),
                 }
             }
             _ => Reply::err(format!("unknown command: {} (see pmux --help)", a.join(" "))),
         }
     }
 
-    /// `pmux tree`: workspaces, projects, worktrees and their panes.
+    /// `pmux tree`: the folder tree, worktrees and their panes.
     fn tree(&self, me: Option<u32>) -> String {
         let mut s = String::new();
-        for ws in &self.workspaces {
-            s += &format!("{}  {}\n", ws.name, config::tilde(&ws.path));
-            for id in self.panes_in(&ws.path) {
-                let pn = &self.panes[&id];
-                s += &format!("  %{} {} [{}] {}{}\n", id, pn.kind(), state_str(pn), pn.label(), here(id, me));
-            }
-            for p in &ws.projects {
-                s += &format!("  {}  {}\n", p.name, config::tilde(&p.path));
-                let mut views: Vec<(String, PathBuf)> =
-                    p.listed().map(|(_, t)| (t.branch.clone(), t.path.clone())).collect();
-                if !views.iter().any(|(_, v)| *v == p.path) {
-                    views.insert(0, (String::new(), p.path.clone()));
-                }
-                for (branch, path) in views {
-                    let ind = if branch.is_empty() {
-                        "    "
-                    } else {
-                        s += &format!("    {}  {}\n", branch, config::tilde(&path));
-                        "      "
-                    };
-                    for id in self.panes_in(&path) {
-                        let pn = &self.panes[&id];
-                        s +=
-                            &format!("{ind}%{} {} [{}] {}{}\n", id, pn.kind(), state_str(pn), pn.label(), here(id, me));
-                    }
+        for (d, f) in self.flat() {
+            let ind = "  ".repeat(d);
+            s += &format!("{ind}{}  {}\n", f.name, config::tilde(&f.path));
+            let mut views: Vec<(String, PathBuf)> = vec![(String::new(), f.path.clone())];
+            views.extend(f.listed().map(|(_, t)| (t.branch.clone(), t.path.clone())));
+            for (branch, path) in views {
+                let ind = if branch.is_empty() {
+                    format!("{ind}  ")
+                } else {
+                    s += &format!("{ind}  {}  {}\n", branch, config::tilde(&path));
+                    format!("{ind}    ")
+                };
+                for id in self.panes_in(&path) {
+                    let pn = &self.panes[&id];
+                    s += &format!("{ind}%{} {} [{}] {}{}\n", id, pn.kind(), state_str(pn), pn.label(), here(id, me));
                 }
             }
         }
@@ -233,7 +234,7 @@ impl App {
             let _ = rtx.send(Reply::err(m));
         };
         let path = std::fs::canonicalize(config::expand(t)).ok();
-        let hit = self.projects().find_map(|p| {
+        let hit = self.folders().find_map(|p| {
             p.worktrees
                 .iter()
                 .flatten()

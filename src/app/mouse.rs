@@ -1,6 +1,6 @@
 //! Mouse: hover state and cursor shape, clicks, panel resizing, row drags, the wheel.
 use super::pane::MouseKind;
-use super::{proj_key, ws_key, App, Drag, Edge, Row, TabHit};
+use super::{App, Drag, Edge, Row, TabHit};
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
@@ -335,7 +335,7 @@ impl App {
         if let Some(d) = self.drag.take() {
             match (d.active, d.target) {
                 (false, _) => self.click_row(d.row),
-                (true, Some((t, _, _))) => self.drop_row(d.row, t),
+                (true, Some((t, _, _))) => self.drop_row(d.row, &t),
                 _ => {}
             }
             self.on_cursor_moved(x, y);
@@ -350,18 +350,13 @@ impl App {
         let Some(i) = self.sidebar_row_at(y) else { return };
         let row = self.rows()[i];
         self.sel = i;
-        // A workspace's or project's folder icon folds it; the rest of the row opens it.
+        // A folder's icon folds it; the rest of the row opens it.
         let on_icon = || self.sidebar_tree(self.rows().len()).row(row.level(), i).icon.contains(x, y);
-        let fold = match row {
-            Row::Ws(w) if !self.workspaces[w].projects.is_empty() => Some(ws_key(&self.workspaces[w].name)),
-            Row::Proj(w, p) if self.project(w, p).has_linked() => Some(proj_key(&self.project(w, p).path)),
-            _ => None,
-        };
-        if let Some(k) = fold.filter(|_| on_icon()) {
+        if let Some(k) = self.fold_key(row).filter(|_| on_icon()) {
             return self.toggle_fold(k);
         }
-        // Workspace/project rows act on release, so they can be dragged to reorder.
-        if matches!(row, Row::Ws(_) | Row::Proj(..)) {
+        // Folder rows act on release, so they can be dragged to reorder.
+        if matches!(row, Row::Folder(..)) {
             self.drag = Some(Drag { row, start_y: y, active: false, target: None });
             return;
         }

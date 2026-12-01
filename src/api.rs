@@ -14,7 +14,7 @@ You are running inside pmux if $PMUX=1. Your pane is $PMUX_PANE.
 Your project is $PMUX_PROJECT, worktree $PMUX_WORKTREE, workspace $PMUX_WORKSPACE.
 
 Orient (only when the task involves other panes):
-  pmux tree                 see all workspaces, worktrees and panes; yours is marked ◀ here
+  pmux tree                 see the folder tree, worktrees and panes; yours is marked ◀ here
   pmux ls                   one line per pane: id, agent, state, location, title
 
 Identity:

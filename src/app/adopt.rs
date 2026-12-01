@@ -7,14 +7,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
-/// Workspace that projects new to pmux land in.
-const IMPORT_WS: &str = "herdr";
-
 impl App {
     /// The deepest project or worktree folder containing `dir`.
     fn view_for(&self, dir: &Path) -> Option<PathBuf> {
-        self.projects()
-            .flat_map(super::model::Project::view_paths)
+        self.folders()
+            .flat_map(super::model::Folder::own_views)
             .filter(|v| dir.starts_with(v))
             .max_by_key(|v| v.as_os_str().len())
     }
@@ -68,17 +65,18 @@ impl App {
             if self.view_for(&cwd).is_some() || !cwd.is_dir() {
                 continue;
             }
-            let w = match self.workspaces.iter().position(|w| w.name == IMPORT_WS) {
-                Some(w) => w,
+            // Under the deepest folder holding the repo, else under a workspace at ~.
+            let repo = repos.get(&cwd).cloned().unwrap_or_else(|| cwd.clone());
+            let parent = match self.folder_containing(&repo).map(|f| f.path.clone()) {
+                Some(p) => p,
                 None => {
-                    // At ~, named for Herdr.
-                    let home = std::fs::canonicalize(crate::config::home()).unwrap_or_else(|_| crate::config::home());
-                    self.workspaces.push(super::Workspace { name: IMPORT_WS.into(), path: home, projects: vec![] });
-                    self.workspaces.len() - 1
+                    if let Err(e) = self.add_workspace("~") {
+                        return Reply::err(e);
+                    }
+                    self.roots[0].path.clone()
                 }
             };
-            let repo = repos.get(&cwd).cloned().unwrap_or_else(|| cwd.clone());
-            if let Ok(name) = self.add_project(w, &repo.display().to_string()) {
+            if let Ok(name) = self.add_project(Some(&parent), &repo.display().to_string()) {
                 added.push(name);
             }
         }
@@ -114,7 +112,7 @@ impl App {
         }
         let mut s = format!("opened {opened} terminals in {tabs} tabs");
         if !added.is_empty() {
-            s += &format!("; added to workspace {IMPORT_WS}: {}", added.join(", "));
+            s += &format!("; added to the sidebar: {}", added.join(", "));
         }
         if !plan.run {
             s += "\ncommands are typed at each prompt: press Enter in a tab to start it (or import with --run)";

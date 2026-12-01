@@ -1,7 +1,7 @@
 # pmux
 
 An agent-aware terminal multiplexer for macOS, written in Rust. A GPU-rendered window with a sidebar of
-workspaces, projects and git worktrees, where every pane can list, read and message the others, and reports its
+nested folders and git worktrees, where every pane can list, read and message the others, and reports its
 state (working, waiting, idle, done) so you can see which agent needs you.
 
 Terminals live in a background `pmux hold` process, so closing, crashing or rebuilding the window never kills
@@ -39,7 +39,7 @@ tools/lint.sh [--fix]         # rustfmt + clippy, warnings fail (CI runs this an
 ```
 pmux                      open the pmux window
 pmux ls                   list panes
-pmux tree                 workspaces / projects / worktrees / panes
+pmux tree                 the folder tree / worktrees / panes
 pmux read <pane> [n]      last n lines of a pane's screen
 pmux send <pane> <text>   type text + Enter into a pane
 pmux new [cmd...]         open a pane next to this one

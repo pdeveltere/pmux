@@ -1,5 +1,5 @@
 //! Right-click context menus and the actions their items run.
-use super::{item, proj_key, sep, ws_key, Action, App, Close, Menu, MenuItem, Row};
+use super::{folder_key, item, sep, Action, App, Close, Menu, MenuItem, Row};
 use crate::{config, platform};
 use winit::event::KeyEvent;
 use winit::keyboard::NamedKey;
@@ -12,32 +12,22 @@ impl App {
             item(if app.folded.contains(&key) { "Expand" } else { "Collapse" }, Action::Toggle(key))
         };
         let items: Vec<MenuItem> = match row.and_then(|i| rows.get(i).copied()) {
-            Some(Row::Ws(w)) => {
-                let ws = &self.workspaces[w];
-                let name = ws.name.clone();
-                let mut v =
-                    vec![item("New project…", Action::AddProject(Some(name.clone()))), fold(self, ws_key(&name))];
-                v.extend(path_items(&ws.path));
-                v.extend([sep(), item("Close", Action::Delete(Close::Workspace(name)))]);
+            Some(Row::Folder(i, _)) => {
+                let Some(f) = self.folder(i) else { return };
+                let mut v = vec![item("New folder…", Action::AddProject(Some(f.path.clone())))];
+                if f.worktrees.is_some() {
+                    v.push(item("New worktree…", Action::NewWorktree(f.path.clone())));
+                }
+                if f.can_fold() {
+                    v.push(fold(self, folder_key(&f.path)));
+                }
+                v.extend(path_items(&f.path));
+                v.extend([sep(), item("Close", Action::Delete(Close::Folder(f.path.clone())))]);
                 v
             }
-            Some(Row::Proj(w, p)) => {
-                let pr = self.project(w, p);
-                let mut v = Vec::new();
-                if pr.worktrees.is_some() {
-                    v.push(item("New worktree…", Action::NewWorktree(pr.path.clone())));
-                }
-                if pr.has_linked() {
-                    v.push(fold(self, proj_key(&pr.path)));
-                }
-                // No separator on top when nothing comes before the path items.
-                v.extend(path_items(&pr.path).into_iter().skip(usize::from(v.is_empty())));
-                v.extend([sep(), item("Close", Action::Delete(Close::Project(pr.path.clone())))]);
-                v
-            }
-            Some(Row::Wt(w, p, t)) => {
-                let pr = self.project(w, p);
-                let wt = &pr.worktrees.as_ref().expect("row has worktrees")[t];
+            Some(Row::Wt(i, t, _)) => {
+                let Some(pr) = self.folder(i) else { return };
+                let Some(wt) = pr.worktrees.as_ref().and_then(|w| w.get(t)) else { return };
                 let mut v = vec![item("Open", Action::Open(wt.path.clone()))];
                 v.extend(path_items(&wt.path));
                 // Not while it's already being deleted: the row says "deleting…".
@@ -50,7 +40,7 @@ impl App {
                 v
             }
             Some(Row::New(..)) => return,
-            None => vec![item("New workspace…", Action::NewWorkspace), item("Add project…", Action::AddProject(None))],
+            None => vec![item("New workspace…", Action::NewWorkspace), item("Add folder…", Action::AddProject(None))],
         };
         if let Some(i) = row {
             self.sel = i;
@@ -100,9 +90,9 @@ impl App {
         self.dirty = true;
         match a {
             Action::AddProject(None) => self.prompt_add_project(None),
-            Action::AddProject(Some(name)) => match self.ws_index(&name) {
-                Some(w) => self.prompt_add_project(Some(w)),
-                None => self.say(format!("workspace {name} no longer exists")),
+            Action::AddProject(Some(p)) => match self.folder_at(&p) {
+                Some(_) => self.prompt_add_project(Some(p)),
+                None => self.say("that folder is no longer in the sidebar"),
             },
             Action::NewWorkspace => self.prompt_new_workspace(),
             Action::Toggle(key) => self.toggle_fold(key),

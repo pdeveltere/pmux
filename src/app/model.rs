@@ -2,103 +2,167 @@
 use crate::{git, util};
 use std::path::{Path, PathBuf};
 
-/// A workspace: a folder of its own (its row opens a view there) holding a list of projects.
-pub struct Workspace {
-    pub name: String,
+/// A sidebar folder: it opens a view of its own, lists its linked worktrees when it's a git
+/// checkout, and holds child folders. Top-level folders are what the sidebar calls workspaces.
+pub struct Folder {
     pub path: PathBuf,
-    pub projects: Vec<Project>,
-}
-
-impl Workspace {
-    /// A workspace at `path`, named after its folder ("api 2" when `taken` has "api").
-    pub fn new(path: PathBuf, projects: Vec<Project>, taken: &[Workspace]) -> Self {
-        let base = util::file_name(&path);
-        let free = |n: &String| !taken.iter().any(|w| &w.name == n);
-        let name =
-            (1..).map(|i| if i == 1 { base.clone() } else { format!("{base} {i}") }).find(free).expect("a free name");
-        Workspace { name, path, projects }
-    }
-
-    /// Its own view plus every project's.
-    pub fn view_paths(&self) -> Vec<PathBuf> {
-        let mut v = vec![self.path.clone()];
-        v.extend(self.projects.iter().flat_map(Project::view_paths));
-        v
-    }
-}
-
-pub struct Project {
-    pub path: PathBuf,
+    /// The folder's name; top-level ones are unique ("api 2" when "api" is taken).
     pub name: String,
+    /// `None` when it isn't a git checkout root.
     pub worktrees: Option<Vec<git::Worktree>>,
+    pub children: Vec<Folder>,
 }
 
 pub fn is_default_branch(b: &str) -> bool {
     b == "main" || b == "master"
 }
 
-impl Project {
-    /// A project for directory `path` (canonicalized); `None` if it isn't one.
+impl Folder {
+    /// A folder for directory `path` (canonicalized), without children; `None` if it isn't one.
     pub fn open(path: &Path) -> Option<Self> {
         let path = std::fs::canonicalize(path).ok().filter(|p| p.is_dir())?;
-        Some(Project { name: util::file_name(&path), worktrees: git::worktrees(&path), path })
+        Some(Folder { name: util::file_name(&path), worktrees: git::worktrees(&path), path, children: vec![] })
+    }
+    /// A folder that's gone from disk, kept so its children (and the config) aren't lost.
+    pub fn missing(path: PathBuf) -> Self {
+        Folder { name: util::file_name(&path), worktrees: None, path, children: vec![] }
     }
     pub fn branch(&self) -> Option<&str> {
         self.worktrees.as_ref()?.iter().find(|w| w.main).map(|w| w.branch.as_str())
     }
-    /// Worktrees listed under the project: the linked ones. The main checkout is the project row
+    /// Worktrees listed under the folder: the linked ones. The main checkout is the folder row
     /// itself, whatever branch it's on (the row names a branch other than the default).
     pub fn listed(&self) -> impl Iterator<Item = (usize, &git::Worktree)> {
         self.worktrees.iter().flatten().enumerate().filter(|(_, w)| !w.main)
     }
-    /// The main checkout's branch when it isn't the default one, shown beside the project's name.
+    /// The main checkout's branch when it isn't the default one, shown beside the folder's name.
     pub fn off_branch(&self) -> Option<&str> {
         self.branch().filter(|b| !is_default_branch(b))
     }
     pub fn has_linked(&self) -> bool {
         self.listed().next().is_some()
     }
-    /// The project's own view plus one per linked worktree.
-    pub fn view_paths(&self) -> Vec<PathBuf> {
+    /// Whether it has rows under it to fold away.
+    pub fn can_fold(&self) -> bool {
+        self.has_linked() || !self.children.is_empty()
+    }
+    /// The folder's own view plus one per linked worktree.
+    pub fn own_views(&self) -> Vec<PathBuf> {
         let mut v = vec![self.path.clone()];
-        v.extend(self.worktrees.iter().flatten().filter(|w| !w.main).map(|w| w.path.clone()));
+        v.extend(self.listed().map(|(_, w)| w.path.clone()));
+        v
+    }
+    /// Its own views and every descendant's.
+    pub fn view_paths(&self) -> Vec<PathBuf> {
+        let mut v = self.own_views();
+        v.extend(self.children.iter().flat_map(Folder::view_paths));
         v
     }
 }
 
-/// Fold keys in `App::folded`.
-pub fn ws_key(name: &str) -> String {
-    format!("w:{name}")
+/// `base`, or "base 2", "base 3"… whichever isn't in `taken`.
+pub fn unique_name(base: &str, taken: &[&str]) -> String {
+    (1..)
+        .map(|i| if i == 1 { base.to_string() } else { format!("{base} {i}") })
+        .find(|n| !taken.contains(&n.as_str()))
+        .expect("a free name")
 }
-pub fn proj_key(p: &Path) -> String {
+
+/// Every folder of `roots`, depth first, with its depth. Sidebar rows index into this.
+pub fn flatten(roots: &[Folder]) -> Vec<(usize, &Folder)> {
+    fn go<'a>(list: &'a [Folder], d: usize, out: &mut Vec<(usize, &'a Folder)>) {
+        for f in list {
+            out.push((d, f));
+            go(&f.children, d + 1, out);
+        }
+    }
+    let mut out = Vec::new();
+    go(roots, 0, &mut out);
+    out
+}
+
+/// In a `flatten` list: the parent of entry `i`, if it isn't top-level.
+pub fn parent_of(flat: &[(usize, &Folder)], i: usize) -> Option<usize> {
+    let d = flat[i].0.checked_sub(1)?;
+    flat[..i].iter().rposition(|(e, _)| *e == d)
+}
+
+/// In a `flatten` list: entry `i`'s index among its siblings.
+pub fn sibling_index(flat: &[(usize, &Folder)], i: usize) -> usize {
+    let d = flat[i].0;
+    let from = parent_of(flat, i).map_or(0, |p| p + 1);
+    flat[from..i].iter().filter(|(e, _)| *e == d).count()
+}
+
+/// End (exclusive) of entry `i` and its descendants in a `flatten` list.
+pub fn flat_subtree_end(flat: &[(usize, &Folder)], i: usize) -> usize {
+    let d = flat[i].0;
+    flat[i + 1..].iter().position(|(e, _)| *e <= d).map_or(flat.len(), |k| i + 1 + k)
+}
+
+/// The folder at `path`, anywhere under `list`.
+pub fn find_mut<'a>(list: &'a mut [Folder], path: &Path) -> Option<&'a mut Folder> {
+    for f in list {
+        if f.path == path {
+            return Some(f);
+        }
+        if let Some(x) = find_mut(&mut f.children, path) {
+            return Some(x);
+        }
+    }
+    None
+}
+
+/// Take the folder at `path` (and its children) out of `list`: it, its parent's path (`None` at
+/// the top level) and its index among its siblings.
+pub fn take(list: &mut Vec<Folder>, path: &Path) -> Option<(Folder, Option<PathBuf>, usize)> {
+    if let Some(i) = list.iter().position(|f| f.path == path) {
+        return Some((list.remove(i), None, i));
+    }
+    for f in list.iter_mut() {
+        if let Some((x, parent, i)) = take(&mut f.children, path) {
+            return Some((x, parent.or_else(|| Some(f.path.clone())), i));
+        }
+    }
+    None
+}
+
+/// Run `f` on every folder under `list`.
+pub fn each_mut(list: &mut [Folder], f: &mut impl FnMut(&mut Folder)) {
+    for x in list {
+        f(x);
+        each_mut(&mut x.children, f);
+    }
+}
+
+/// Fold key of a folder in `App::folded`.
+pub fn folder_key(p: &Path) -> String {
     format!("p:{}", p.display())
 }
 
-/// A sidebar row: indices into workspaces / projects / worktrees.
+/// A sidebar row. Folders are named by their index in `flatten` and carry their depth.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Row {
-    Ws(usize),
-    Proj(usize, usize),
+    /// (folder, depth).
+    Folder(usize, usize),
+    /// A folder's linked worktree: (folder, worktree index, depth).
     Wt(usize, usize, usize),
-    /// The name being typed for a new project (level 1) or worktree (level 2), as the first
-    /// child of its parent: (workspace, level).
+    /// The name being typed for a new folder or worktree, as the first child of its parent:
+    /// (parent folder, depth).
     New(usize, usize),
 }
 
 impl Row {
-    /// The workspace this row belongs to.
-    pub fn ws(self) -> usize {
+    /// The folder this row is or belongs to.
+    pub fn folder(self) -> usize {
         match self {
-            Row::Ws(w) | Row::Proj(w, _) | Row::Wt(w, _, _) | Row::New(w, _) => w,
+            Row::Folder(f, _) | Row::Wt(f, _, _) | Row::New(f, _) => f,
         }
     }
-    /// Tree depth: workspace 0, project 1, worktree 2.
+    /// Tree depth.
     pub fn level(self) -> usize {
         match self {
-            Row::Ws(_) => 0,
-            Row::Proj(..) => 1,
-            Row::Wt(..) => 2,
-            Row::New(_, lv) => lv,
+            Row::Folder(_, d) | Row::Wt(_, _, d) | Row::New(_, d) => d,
         }
     }
 }
@@ -153,13 +217,13 @@ impl View {
     }
 }
 
-/// Something to remove from the sidebar. Named by identity (workspace name, project path), not
-/// by position: a menu or y/n prompt can stay open while an agent's `pmux ws rm` / `project add`
-/// shifts the lists, and must still act on what it was opened for (or on nothing).
+/// Something to remove from the sidebar. Named by path, not by position: a menu or y/n prompt
+/// can stay open while an agent's `pmux ws rm` / `project add` shifts the tree, and must still act
+/// on what it was opened for (or on nothing).
 #[derive(Clone)]
 pub enum Close {
-    Workspace(String),
-    Project(PathBuf),
+    /// A folder and everything under it leave the sidebar (files stay).
+    Folder(PathBuf),
     /// (project path, worktree path, force): `git worktree remove`, deletes the checkout.
     Worktree(PathBuf, PathBuf),
 }
@@ -181,8 +245,8 @@ pub struct Removal {
 /// A context-menu entry.
 #[derive(Clone)]
 pub enum Action {
-    /// Add a project to this workspace (`None`: the selected one).
-    AddProject(Option<String>),
+    /// Add a folder under this one (`None`: under the selected row's).
+    AddProject(Option<PathBuf>),
     NewWorkspace,
     Toggle(String),
     NewWorktree(PathBuf),
@@ -223,8 +287,8 @@ pub struct Menu {
 }
 
 pub enum PromptKind {
-    /// Add a project to the workspace with this name.
-    AddProject(String),
+    /// Add a folder under the one at this path.
+    AddProject(PathBuf),
     NewWorkspace,
     NewWorktree(PathBuf),
     /// Rename this explorer file or folder, typed over its row.
@@ -357,14 +421,15 @@ fn word_right(s: &str, i: usize) -> usize {
     s.len() - t.trim_start_matches(char::is_alphanumeric).len()
 }
 
-/// Where a dragged sidebar row lands: insertion index before removal.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Drop {
-    Ws(usize),
-    Proj(usize, usize),
+/// Where a dragged folder lands: under `parent` (`None`: top level), at sibling index `index`
+/// counted before it's taken out.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Drop {
+    pub parent: Option<PathBuf>,
+    pub index: usize,
 }
 
-/// A left-press on a workspace/project row: a click on release, or a reorder drag once it moves.
+/// A left-press on a folder row: a click on release, or a reorder drag once it moves.
 pub struct Drag {
     pub row: Row,
     pub(super) start_y: f32,
@@ -408,7 +473,7 @@ mod tests {
 
     #[test]
     fn subtree_and_view_remove() {
-        let rows = [Row::Ws(0), Row::Proj(0, 0), Row::Wt(0, 0, 1), Row::Proj(0, 1), Row::Ws(1)];
+        let rows = [Row::Folder(0, 0), Row::Folder(1, 1), Row::Wt(1, 1, 2), Row::Folder(2, 1), Row::Folder(3, 0)];
         assert_eq!(subtree_end(&rows, 0), 4);
         assert_eq!(subtree_end(&rows, 1), 3);
         assert_eq!(subtree_end(&rows, 3), 4);
@@ -421,6 +486,27 @@ mod tests {
         assert_eq!((v.tabs.len(), v.tab), (1, 0));
         v.reveal(2);
         assert_eq!(v.cur().unwrap().panes, vec![2]);
+    }
+
+    #[test]
+    fn flat_tree_navigation() {
+        let f = |n: &str, children: Vec<Folder>| Folder { children, ..Folder::missing(PathBuf::from(n)) };
+        let mut roots =
+            vec![f("/a", vec![f("/a/x", vec![f("/a/x/deep", vec![])]), f("/a/y", vec![])]), f("/b", vec![])];
+        let flat = flatten(&roots);
+        let names: Vec<(usize, &str)> = flat.iter().map(|(d, x)| (*d, x.name.as_str())).collect();
+        assert_eq!(names, [(0, "a"), (1, "x"), (2, "deep"), (1, "y"), (0, "b")]);
+        assert_eq!((parent_of(&flat, 0), parent_of(&flat, 2), parent_of(&flat, 3)), (None, Some(1), Some(0)));
+        assert_eq!((sibling_index(&flat, 3), sibling_index(&flat, 4)), (1, 1));
+        assert_eq!((flat_subtree_end(&flat, 0), flat_subtree_end(&flat, 1), flat_subtree_end(&flat, 4)), (4, 3, 5));
+
+        let (x, parent, i) = take(&mut roots, Path::new("/a/x")).unwrap();
+        assert_eq!((x.children.len(), parent.as_deref(), i), (1, Some(Path::new("/a")), 0));
+        find_mut(&mut roots, Path::new("/b")).unwrap().children.push(x);
+        let mut seen = Vec::new();
+        each_mut(&mut roots, &mut |x| seen.push(x.name.clone()));
+        assert_eq!(seen, ["a", "y", "b", "x", "deep"]);
+        assert_eq!(unique_name("a", &["a", "a 2"]), "a 3");
     }
 
     #[test]

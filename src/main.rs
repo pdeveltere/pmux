@@ -45,7 +45,7 @@ const USAGE: &str = "pmux: agent-aware terminal multiplexer (prototype)
 usage:
   pmux                      open the pmux window
   pmux ls                   list panes
-  pmux tree                 workspaces / projects / worktrees / panes
+  pmux tree                 the folder tree / worktrees / panes
   pmux whoami               this pane
   pmux read <pane> [n]      last n lines of a pane's screen
   pmux send <pane> <text>   type text + Enter into a pane
@@ -57,9 +57,9 @@ usage:
   pmux status <state>       set my state: working|waiting|idle|done|error|clear
   pmux title <text>         set my title
   pmux ws new <dir>                    add a workspace (a folder)
-  pmux project add <dir> [-w <ws>]     add a project (default: my workspace)
+  pmux project add <dir> [-w <ws>]     add a folder (default: under the deepest folder holding it, else my workspace)
   pmux ws rm <name> [--force]          close a workspace (sidebar only)
-  pmux project rm <dir|name> [--force] close a project (sidebar only; files untouched)
+  pmux project rm <dir|name> [--force] close a folder and what's under it (sidebar only; files untouched)
   pmux worktree rm <dir> [--force]     delete a linked worktree (git worktree remove)
   pmux guide                how agents should use pmux
   pmux import herdr [--run] open Herdr's live terminals here (claude sessions resumed)

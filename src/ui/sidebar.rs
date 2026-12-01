@@ -1,7 +1,7 @@
-//! Sidebar panels: workspaces/projects/worktrees, agents, and the file explorer.
+//! Sidebar panels: the folder tree with its worktrees, agents, and the file explorer.
 use super::*;
 
-/// Sidebar: workspaces → projects → worktrees, drawn like the explorer (Zed's project panel).
+/// Sidebar: the folder tree and git folders' worktrees, drawn like the explorer (Zed's project panel).
 pub(super) fn sidebar(app: &App, p: &mut Painter) {
     panel(app, p, app.sidebar_rect(), true);
     panel_header(app, p, app.sidebar_header(), "Workspaces", app.focus == Focus::Sidebar);
@@ -14,6 +14,7 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
         p.text_centered("+", plus, 15.0, if app.plus_hover { th().text } else { th().muted });
     }
     let rows = app.rows();
+    let flat = app.flat();
     let tree = app.sidebar_tree(rows.len());
     let levels: Vec<usize> = rows.iter().map(|r| r.level()).collect();
     let sel = app.sel.min(rows.len().saturating_sub(1));
@@ -27,32 +28,23 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
         let mut behind_of: Option<&std::path::Path> = None;
         let mut branch: Option<&str> = None;
         let (label, icon, fg, bold, panes): (String, &'static Icon, C, bool, Vec<u32>) = match rows[i] {
-            Row::Ws(wi) => {
-                let ws = &app.workspaces[wi];
-                let folded = app.folded.contains(&ws_key(&ws.name));
-                // Its own folder's panes; folded, its projects' roll up into it too.
-                let panes = if folded {
-                    app.panes.values().filter(|pn| app.names(&pn.view).0 == ws.name).map(|pn| pn.id).collect()
-                } else {
-                    app.panes_in(&ws.path)
-                };
-                let open = !folded && !ws.projects.is_empty();
-                (ws.name.clone(), folder(open), th().text, true, panes)
-            }
-            Row::Proj(wi, pi) => {
-                let pr = &app.workspaces[wi].projects[pi];
-                let folded = app.folded.contains(&proj_key(&pr.path));
+            Row::Folder(fi, depth) => {
+                let f = flat[fi].1;
+                let folded = app.folded.contains(&folder_key(&f.path));
+                // Its own folder's panes; folded, everything under it rolls up into it too.
                 let panes: Vec<u32> = if folded {
-                    pr.view_paths().iter().flat_map(|v| app.panes_in(v)).collect()
+                    f.view_paths().iter().flat_map(|v| app.panes_in(v)).collect()
                 } else {
-                    app.panes_in(&pr.path)
+                    app.panes_in(&f.path)
                 };
-                behind_of = Some(&pr.path);
-                branch = pr.off_branch();
-                (pr.name.clone(), folder(pr.has_linked() && !folded), th().text, false, panes)
+                if f.worktrees.is_some() {
+                    behind_of = Some(&f.path);
+                    branch = f.off_branch();
+                }
+                (f.name.clone(), folder(f.can_fold() && !folded), th().text, depth == 0, panes)
             }
-            Row::Wt(wi, pi, ti) => {
-                let w = &app.workspaces[wi].projects[pi].worktrees.as_ref().expect("row has worktrees")[ti];
+            Row::Wt(fi, ti, _) => {
+                let w = &flat[fi].1.worktrees.as_ref().expect("row has worktrees")[ti];
                 let panes = app.panes_in(&w.path);
                 behind_of = Some(&w.path);
                 let dim = panes.is_empty() || app.removing.contains(&w.path);
@@ -120,7 +112,8 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
         if let Some(i) = rows.iter().position(|r| *r == d.row).filter(|i| tree.visible().contains(i)) {
             p.rect(tree.row(d.row.level(), i).bg, th().drag_tint);
         }
-        if let Some((_, b, lv)) = d.target {
+        if let Some((_, b, lv)) = &d.target {
+            let (b, lv) = (*b, *lv);
             let thick = app.px(2.0);
             let y = (tree.y(b) - thick / 2.0).clamp(tree.area.y, tree.area.y + tree.area.h - thick);
             let t = tree.row(lv, b);
