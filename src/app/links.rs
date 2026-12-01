@@ -1,5 +1,6 @@
 //! Links in terminals: ⌘-click a URL to open it in the browser, or a file path (with an optional
-//! `:line:col`, as compilers and agents print them) to open it in an editor tab at that line.
+//! `:line:col`, as compilers and agents print them) to open it in an editor tab at that line. HTML
+//! files open in the browser instead.
 //! OSC 8 hyperlinks count too. Holding ⌘ over one shows the pointer cursor.
 //!
 //! Relative paths resolve against the pane's worktree (where agents and tools print them from).
@@ -105,7 +106,9 @@ impl App {
     pub(super) fn open_link(&mut self, link: Link) {
         match link {
             Link::Url(u) => open_external(&u),
-            Link::File { path, .. } if path.is_dir() => open_external(&path.display().to_string()),
+            Link::File { path, .. } if path.is_dir() || is_web_page(&path) => {
+                open_external(&path.display().to_string())
+            }
             Link::File { path, line, col } => {
                 let Some(view) = self.current.clone() else { return };
                 match self.open_file_in(&view, &path) {
@@ -121,6 +124,13 @@ impl App {
             }
         }
     }
+}
+
+/// HTML files (reports, artifacts an agent wrote) are meant to be viewed, so they open in the browser.
+fn is_web_page(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "html" | "htm" | "xhtml"))
 }
 
 fn open_external(what: &str) {
