@@ -52,6 +52,9 @@ pub static BOT: Icon = Icon {
     layers: &[stroke("M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2zM2 14h2M20 14h2M15 13v2M9 13v2", 1.5)],
 };
 
+/// Jobs panel toggle (lucide clock, ISC).
+pub static CLOCK: Icon = Icon { view: 24.0, layers: &[stroke("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M12 7v5l3 2", 1.5)] };
+
 /// Claude Code's mark, as Herdr shows it (LobeHub icons, MIT). Drawn in its own orange.
 pub static CLAUDE: Icon = Icon {
     view: 24.0,

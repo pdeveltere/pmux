@@ -190,6 +190,7 @@ impl App {
         vec![
             (super::Panel::Sidebar, left(0.0)),
             (super::Panel::Agents, left(1.0)),
+            (super::Panel::Jobs, left(2.0)),
             (super::Panel::Files, R { x: r.w - self.px(6.0) - w, y, w, h }),
         ]
     }

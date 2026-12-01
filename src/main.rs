@@ -1,6 +1,7 @@
 mod api;
 mod app;
 mod config;
+mod cron;
 mod detect;
 mod editor;
 mod field;
@@ -13,6 +14,7 @@ mod hook;
 mod icons;
 mod import;
 mod input;
+mod jobs;
 mod languages;
 mod list;
 #[cfg(target_os = "macos")]
@@ -258,6 +260,7 @@ impl ApplicationHandler<Ev> for Runner {
             w.focus_window();
         }
         app.check_waits();
+        app.run_due_jobs();
         if app.dirty {
             app.sync_layout();
             // Hidden: stay dirty, so becoming visible draws. A `pmux snapshot` still gets its frame.

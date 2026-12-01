@@ -266,6 +266,14 @@ pub enum Action {
     /// Rename an explorer file or folder in place.
     Rename(PathBuf),
     Delete(Close),
+    /// Run this scheduled job now.
+    RunJob(String),
+    /// Show this pane (a job's last run).
+    ShowPane(u32),
+    /// Open `~/.pmux/jobs.toml`.
+    EditJobs,
+    /// Add a job for this folder to `jobs.toml`.
+    NewJob(PathBuf),
     Sep,
 }
 

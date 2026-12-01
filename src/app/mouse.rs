@@ -107,7 +107,7 @@ impl App {
                 file = self.files_row_at(y);
                 link = self.files_link_at(x, y);
             } else if self.agents_rect().contains(x, y) {
-                agent = self.agent_row_at(y);
+                agent = if self.show_jobs { self.job_row_at(y) } else { self.agent_row_at(y) };
             } else if self.sidebar_plus().contains(x, y) {
                 plus = true;
             } else if self.sidebar_rect().contains(x, y) {
@@ -203,10 +203,13 @@ impl App {
             return;
         }
         if in_sidebar && self.agents_rect().contains(x, y) {
-            if b == MouseButton::Left {
-                self.agents_click(y);
-                self.update_hover(x, y);
+            match b {
+                MouseButton::Left if self.show_jobs => self.jobs_click(y),
+                MouseButton::Left => self.agents_click(y),
+                MouseButton::Right if self.show_jobs && free => self.jobs_menu(y, x),
+                _ => {}
             }
+            self.update_hover(x, y);
             return;
         }
         if in_sidebar {

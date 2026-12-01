@@ -155,7 +155,7 @@ const TEMPLATE: &str = r##"# pmux settings. Save to apply.
 # symbol, up, down, left, right, tab, enter, escape, backspace, space, f1 … f12.
 # "none" frees a chord. Commands: split, new_tab, reopen_tab, close, prev_tab, next_tab,
 # tab_1 … tab_9, focus_prev, focus_next, prev_worktree, next_worktree, next_attention,
-# toggle_sidebar, toggle_agents, toggle_files, focus_sidebar, go_to_file, find_in_project,
+# toggle_sidebar, toggle_agents, toggle_jobs, toggle_files, focus_sidebar, go_to_file, find_in_project,
 # settings, clear, copy, paste, font_bigger, font_smaller, font_reset, quit.
 [keys]
 # "cmd-d" = "split"

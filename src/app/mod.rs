@@ -1,7 +1,7 @@
 //! App model and behaviour: a tree of folders (git ones with worktrees), panes, keys, mouse, socket API.
 //!
 //! `App` is one struct; its behaviour is split by concern across the submodules, each adding an
-//! `impl App` block: `layout` (geometry), `pane` (terminals), `sidebar`, `agents` (agents panel), `explorer` (file panel),
+//! `impl App` block: `layout` (geometry), `pane` (terminals), `sidebar`, `agents` (agents panel), `jobs` (scheduled jobs panel), `explorer` (file panel),
 //! `edit` (editor panes), `find` (go to file), `psearch` (find in project), `settings_ui` (the settings tab), `navigate` (tabs/focus), `merged` (merged worktrees delete themselves), `keys`, `mouse`, `menu`, `commands` (socket API).
 mod adopt;
 mod agents;
@@ -13,6 +13,7 @@ mod edit;
 mod explorer;
 mod find;
 mod follow;
+mod jobs;
 mod keys;
 mod layout;
 mod links;
@@ -32,6 +33,7 @@ mod wait;
 pub use agents::{ago, AgentRow, Group, AGENTS_SHARE};
 pub use closed::closed_ago;
 pub use edit::SEARCH_BAR_H;
+pub use jobs::JobRow;
 pub use layout::*;
 pub use model::*;
 pub use pane::{Pane, State};
@@ -98,6 +100,8 @@ pub enum Ev {
     OpenSettings,
     /// A notification about this pane was clicked: show it.
     ShowPane(u32),
+    /// `~/.pmux/jobs.toml` changed.
+    Jobs,
 }
 
 pub type Tx = EventLoopProxy<Ev>;
@@ -107,6 +111,8 @@ pub type Tx = EventLoopProxy<Ev>;
 pub enum Panel {
     Sidebar,
     Agents,
+    /// The scheduled jobs, in the agents panel's place.
+    Jobs,
     Files,
 }
 
@@ -129,6 +135,15 @@ pub struct App {
     pub show_sidebar: bool,
     /// Agents panel shown (at the bottom of the sidebar, when that's shown).
     pub show_agents: bool,
+    /// The bottom panel lists the scheduled jobs instead of the agents.
+    pub show_jobs: bool,
+    /// Scheduled jobs (`jobs.toml`), when each last ran, and why the file can't be used.
+    pub jobs: Vec<crate::jobs::Job>,
+    pub job_runs: HashMap<String, crate::jobs::Run>,
+    pub jobs_error: Option<String>,
+    /// When the next job is due (unix seconds).
+    jobs_next: Option<i64>,
+    jobs_watcher: watch::Watcher,
     /// Status bar panel button under the mouse.
     pub status_hover: Option<Panel>,
     /// The sidebar header's + (new workspace at ~) is under the mouse.
@@ -295,6 +310,12 @@ impl App {
             focus: Focus::Sidebar,
             show_sidebar: true,
             show_agents: true,
+            show_jobs: false,
+            jobs: Vec::new(),
+            job_runs: crate::jobs::load_runs(),
+            jobs_error: None,
+            jobs_next: None,
+            jobs_watcher: watch::Watcher::new(tx.clone(), jobs::changed),
             status_hover: None,
             plus_hover: false,
             sidebar_w: SIDEBAR_W,
@@ -374,6 +395,7 @@ impl App {
         let langs = crate::languages::dir();
         let _ = std::fs::create_dir_all(&langs);
         app.languages_watcher.set(vec![langs]);
+        app.reload_jobs();
         app
     }
 
@@ -474,6 +496,7 @@ impl App {
                 self.show_pane(id);
                 self.raise = true;
             }
+            Ev::Jobs => self.reload_jobs(),
         }
     }
 
@@ -651,7 +674,8 @@ impl App {
     pub fn panel_shown(&self, p: Panel) -> bool {
         match p {
             Panel::Sidebar => self.show_sidebar,
-            Panel::Agents => self.show_sidebar && self.show_agents,
+            Panel::Agents => self.show_sidebar && self.show_agents && !self.show_jobs,
+            Panel::Jobs => self.show_sidebar && self.show_agents && self.show_jobs,
             Panel::Files => self.show_files && self.explorer().is_some(),
         }
     }
@@ -671,8 +695,13 @@ impl App {
                     }
                 }
             }
-            Panel::Agents => {
+            // Agents and jobs share the bottom panel: showing one replaces the other.
+            Panel::Agents | Panel::Jobs => {
                 self.show_agents = on;
+                if on {
+                    self.show_jobs = p == Panel::Jobs;
+                    self.agents_top = 0;
+                }
                 self.agents_hover = None;
                 self.show_sidebar |= on;
             }
@@ -766,6 +795,7 @@ impl App {
             .chain(tooltip)
             .chain(self.agents_deadline())
             .chain(self.waits_deadline())
+            .chain(self.jobs_deadline())
             .min()
     }
 }

@@ -153,6 +153,7 @@ impl App {
             Cmd::FocusNext => self.move_focus(1),
             Cmd::ToggleSidebar => self.toggle_panel(Panel::Sidebar),
             Cmd::ToggleAgents => self.toggle_panel(Panel::Agents),
+            Cmd::ToggleJobs => self.toggle_panel(Panel::Jobs),
             Cmd::ToggleFiles => self.toggle_files(),
             Cmd::FocusSidebar => self.toggle_sidebar_focus(),
             Cmd::NextAttention => self.next_attention(),

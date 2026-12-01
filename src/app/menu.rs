@@ -21,6 +21,7 @@ impl App {
                 if f.can_fold() {
                     v.push(fold(self, folder_key(&f.path)));
                 }
+                v.push(item("New job here…", Action::NewJob(f.path.clone())));
                 v.extend(path_items(&f.path));
                 v.extend([sep(), item("Close", Action::Delete(Close::Folder(f.path.clone())))]);
                 v
@@ -28,7 +29,10 @@ impl App {
             Some(Row::Wt(i, t, _)) => {
                 let Some(pr) = self.folder(i) else { return };
                 let Some(wt) = pr.worktrees.as_ref().and_then(|w| w.get(t)) else { return };
-                let mut v = vec![item("Open", Action::Open(wt.path.clone()))];
+                let mut v = vec![
+                    item("Open", Action::Open(wt.path.clone())),
+                    item("New job here…", Action::NewJob(wt.path.clone())),
+                ];
                 v.extend(path_items(&wt.path));
                 // Not while it's already being deleted: the row says "deleting…".
                 if !self.removing.contains(&wt.path) {
@@ -123,6 +127,10 @@ impl App {
                 }
             }
             Action::Delete(c) => self.request_close(c),
+            Action::RunJob(name) => self.run_job(&name),
+            Action::ShowPane(id) => self.show_pane(id),
+            Action::EditJobs => self.edit_jobs(),
+            Action::NewJob(d) => self.new_job(&d),
             Action::Sep => {}
         }
     }

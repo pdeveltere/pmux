@@ -131,6 +131,9 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
     }
     let line = app.hairline();
     p.rect(R { h: line, ..area }, th().border);
+    if app.show_jobs {
+        return jobs(app, p);
+    }
     let rows = app.agent_rows();
     let header = app.agents_header();
     panel_header(app, p, R { y: header.y + line, h: header.h - line, ..header }, "Agents", false);
@@ -198,6 +201,63 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
                 if end > x {
                     p.text(&format!("· {rest}"), R { x, w: end - x, ..r }, 13.0, th().faint, false);
                 }
+            }
+        }
+    }
+}
+
+/// Jobs panel, in the agents panel's place: each project's scheduled jobs, with when they run next
+/// and their last run's state.
+fn jobs(app: &App, p: &mut Painter) {
+    let line = app.hairline();
+    let header = app.agents_header();
+    panel_header(app, p, R { y: header.y + line, h: header.h - line, ..header }, "Jobs", false);
+    let rows = app.job_rows();
+    let tree = app.agents_tree(rows.len());
+    let now = crate::cron::now();
+    let focused = app.focused();
+    let dd = app.px(7.0);
+    for i in tree.visible() {
+        let t = tree.row(0, i);
+        let r = t.bg;
+        let left = r.x + app.px(12.0);
+        let hover = app.agents_hover == Some(i);
+        match &rows[i] {
+            JobRow::Gap => {}
+            JobRow::Header(place) => {
+                p.text(place, R { x: left, w: t.right - left, ..r }, 11.5, th().muted, true);
+            }
+            JobRow::Error(e) => {
+                p.text(e, R { x: left, w: t.right - left, ..r }, 12.0, th().behind, false);
+            }
+            JobRow::Empty => {
+                if let Some(bg) = row_bg(false, false, hover) {
+                    p.rect(r, bg);
+                }
+                let c = if hover { th().text } else { th().faint };
+                p.text("No jobs. Click to add one", R { x: left, w: t.right - left, ..r }, 12.0, c, false);
+            }
+            JobRow::Job(ji) => {
+                let Some(j) = app.jobs.get(*ji) else { continue };
+                let pane = app.job_pane(&j.name);
+                let bg = row_bg(false, pane.is_some() && pane == focused, hover);
+                if let Some(c) = bg {
+                    p.rect(r, c);
+                }
+                // The last run's state on the right, while its tab is open.
+                let mut end = t.right;
+                if let Some(st) = pane.and_then(|id| app.panes[&id].state()) {
+                    p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(th().sidebar));
+                    end -= dd + app.px(8.0);
+                }
+                let next = match app.job_next(j) {
+                    _ if !j.enabled => "off".to_string(),
+                    Some(at) => crate::cron::when(at, now),
+                    None => "never".to_string(),
+                };
+                end = p.text_right(&next, end, r, 11.0, th().faint, false) - app.px(8.0);
+                let c = if j.enabled { th().text } else { th().muted };
+                p.text(&j.name, R { x: left, w: (end - left).max(0.0), ..r }, 13.0, c, false);
             }
         }
     }

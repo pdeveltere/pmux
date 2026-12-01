@@ -1,0 +1,257 @@
+//! Jobs panel (the sidebar's bottom panel, in place of the agents): scheduled jobs from
+//! `~/.pmux/jobs.toml`, grouped by project. A job whose time has come runs in a new tab of its
+//! folder without taking you there; a run missed while pmux was closed happens when it opens.
+use super::{item, sep, Action, App, Ev};
+use crate::cron;
+use crate::jobs::{self, Job, Run};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Longest sleep between schedule checks while jobs are waiting. The wait is measured on a clock
+/// that stops while the Mac sleeps, so a job due during sleep runs at most this long after wake.
+const RECHECK: Duration = Duration::from_secs(300);
+
+/// A row of the jobs panel.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum JobRow {
+    /// A project (where the jobs under it run).
+    Header(String),
+    /// Index into `App::jobs`.
+    Job(usize),
+    /// Why `jobs.toml` can't be used.
+    Error(String),
+    /// No jobs yet: a click opens `jobs.toml`.
+    Empty,
+    Gap,
+}
+
+impl App {
+    /// (Re)read `jobs.toml`. A broken file keeps the jobs from before and says what's wrong.
+    pub(super) fn reload_jobs(&mut self) {
+        match jobs::load() {
+            Ok(j) => {
+                self.jobs = j;
+                self.jobs_error = None;
+            }
+            Err(e) => {
+                self.say(e.clone());
+                self.jobs_error = Some(e);
+            }
+        }
+        // A new job starts counting from now: adding one doesn't run it at once.
+        let now = cron::now();
+        let mut changed = false;
+        for j in &self.jobs {
+            if !self.job_runs.contains_key(&j.name) {
+                self.job_runs.insert(j.name.clone(), Run { last: now, pane: None });
+                changed = true;
+            }
+        }
+        if changed {
+            jobs::save_runs(&self.job_runs);
+        }
+        let p = jobs::path();
+        self.jobs_watcher.set(vec![p.clone(), p.parent().map(Path::to_path_buf).unwrap_or(p)]);
+        self.jobs_next = self.jobs_due_next();
+        self.dirty = true;
+    }
+
+    /// When job `j` runs next (unix seconds), if it's on.
+    pub fn job_next(&self, j: &Job) -> Option<i64> {
+        let last = self.job_runs.get(&j.name).map_or_else(cron::now, |r| r.last);
+        j.enabled.then(|| j.schedule.next_after(last)).flatten()
+    }
+
+    fn jobs_due_next(&self) -> Option<i64> {
+        self.jobs.iter().filter_map(|j| self.job_next(j)).min()
+    }
+
+    /// Run every job whose time has come. Cheap when none has: called before each sleep.
+    pub fn run_due_jobs(&mut self) {
+        let now = cron::now();
+        if self.jobs_next.is_none_or(|n| n > now) {
+            return;
+        }
+        let due: Vec<String> =
+            self.jobs.iter().filter(|j| self.job_next(j).is_some_and(|t| t <= now)).map(|j| j.name.clone()).collect();
+        for name in due {
+            self.run_job(&name);
+        }
+        self.jobs_next = self.jobs_due_next();
+    }
+
+    /// When to wake up to run the next job.
+    pub(super) fn jobs_deadline(&self) -> Option<Instant> {
+        let wait = self.jobs_next? - cron::now();
+        Some(Instant::now() + Duration::from_secs(wait.max(0) as u64).min(RECHECK))
+    }
+
+    /// The sidebar view a job's folder belongs to (the deepest one holding it), else the folder.
+    fn job_view(&self, dir: &Path) -> PathBuf {
+        self.roots
+            .iter()
+            .flat_map(super::Folder::view_paths)
+            .filter(|v| dir.starts_with(v))
+            .max_by_key(|v| v.components().count())
+            .unwrap_or_else(|| dir.to_path_buf())
+    }
+
+    /// Run job `name` now: its command in a new tab of its folder, left in the background.
+    pub(super) fn run_job(&mut self, name: &str) {
+        let Some(j) = self.jobs.iter().find(|j| j.name == name) else { return };
+        let (dir, cmd, name) = (j.dir.clone(), j.cmd.clone(), j.name.clone());
+        // It counts as run even when it can't start, so a broken job doesn't retry in a loop.
+        let mut run = Run { last: cron::now(), pane: None };
+        if dir.is_dir() {
+            let view = self.job_view(&dir);
+            let before = self.views.get(&view).map(|v| v.tab);
+            match self.spawn_pane(&view, &dir, true) {
+                Ok(id) => {
+                    // The new tab waits behind the one you're looking at there.
+                    if let (Some(t), Some(v)) = (before, self.views.get_mut(&view)) {
+                        v.tab = t;
+                    }
+                    if let Some(p) = self.panes.get_mut(&id) {
+                        p.title = Some(name.clone());
+                        p.unseen = true;
+                    }
+                    self.write_pane(id, format!("{cmd}\r").as_bytes());
+                    run.pane = Some(id);
+                    self.say(format!("job {name} started"));
+                }
+                Err(e) => self.say(format!("job {name}: {e}")),
+            }
+        } else {
+            self.say(format!("job {name}: no folder {}", crate::config::tilde(&dir)));
+        }
+        self.job_runs.insert(name, run);
+        jobs::save_runs(&self.job_runs);
+        self.jobs_next = self.jobs_due_next();
+        self.dirty = true;
+    }
+
+    /// The terminal job `name` last ran in, while it's open.
+    pub fn job_pane(&self, name: &str) -> Option<u32> {
+        self.job_runs.get(name)?.pane.filter(|id| self.panes.contains_key(id))
+    }
+
+    /// Panel rows: an error first, then each project's jobs, in file order.
+    pub fn job_rows(&self) -> Vec<JobRow> {
+        let mut rows = Vec::new();
+        if let Some(e) = &self.jobs_error {
+            rows.push(JobRow::Error(e.clone()));
+        }
+        let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+        for (i, j) in self.jobs.iter().enumerate() {
+            let place = self.place(&self.job_view(&j.dir));
+            match groups.iter_mut().find(|g| g.0 == place) {
+                Some(g) => g.1.push(i),
+                None => groups.push((place, vec![i])),
+            }
+        }
+        for (place, ids) in groups {
+            if !rows.is_empty() {
+                rows.push(JobRow::Gap);
+            }
+            rows.push(JobRow::Header(place));
+            rows.extend(ids.into_iter().map(JobRow::Job));
+        }
+        if self.jobs.is_empty() && self.jobs_error.is_none() {
+            rows.push(JobRow::Empty);
+        }
+        rows
+    }
+
+    /// The clickable jobs row at screen y.
+    pub(super) fn job_row_at(&self, y: f32) -> Option<usize> {
+        let rows = self.job_rows();
+        self.agents_tree(rows.len()).index_at(y).filter(|&i| matches!(rows[i], JobRow::Job(_) | JobRow::Empty))
+    }
+
+    /// Left click: a job shows its last run; the empty panel opens `jobs.toml`.
+    pub(super) fn jobs_click(&mut self, y: f32) {
+        let rows = self.job_rows();
+        match self.job_row_at(y).map(|i| rows[i].clone()) {
+            Some(JobRow::Job(i)) => {
+                let name = self.jobs[i].name.clone();
+                match self.job_pane(&name) {
+                    Some(id) => self.show_pane(id),
+                    None if self.job_runs.get(&name).is_some_and(|r| r.pane.is_some()) => {
+                        self.say(format!("{name}'s last run was closed"));
+                    }
+                    None => self.say(format!("{name} hasn't run yet (right-click: Run now)")),
+                }
+            }
+            Some(JobRow::Empty) => self.edit_jobs(),
+            _ => {}
+        }
+    }
+
+    pub(super) fn jobs_menu(&mut self, y: f32, x: f32) {
+        let rows = self.job_rows();
+        let mut items = Vec::new();
+        if let Some(JobRow::Job(i)) = self.job_row_at(y).map(|i| rows[i].clone()) {
+            let name = self.jobs[i].name.clone();
+            items.push(item("Run now", Action::RunJob(name.clone())));
+            if let Some(id) = self.job_pane(&name) {
+                items.push(item("Show last run", Action::ShowPane(id)));
+            }
+            items.push(sep());
+        }
+        items.push(item("Edit jobs…", Action::EditJobs));
+        self.show_menu(items, x, y);
+    }
+
+    /// Open `jobs.toml` in an editor tab (made with a short explanation if there isn't one).
+    pub(super) fn edit_jobs(&mut self) {
+        let p = jobs::path();
+        if !p.exists() {
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            if let Err(e) = std::fs::write(&p, jobs::HEADER) {
+                return self.say(format!("can't make {}: {e}", crate::config::tilde(&p)));
+            }
+        }
+        self.open_jobs_file(&p);
+    }
+
+    /// "New job here…": a job for `dir` to fill in, added to `jobs.toml`.
+    pub(super) fn new_job(&mut self, dir: &Path) {
+        let p = jobs::path();
+        let base = format!("{} job", crate::util::file_name(dir));
+        let name = (1..)
+            .map(|i| if i == 1 { base.clone() } else { format!("{base} {i}") })
+            .find(|n| !self.jobs.iter().any(|j| &j.name == n))
+            .expect("a free name");
+        let mut text = std::fs::read_to_string(&p).unwrap_or_else(|_| jobs::HEADER.to_string());
+        text.push_str(&jobs::template(&crate::config::tilde(dir), &name));
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if let Err(e) = std::fs::write(&p, text) {
+            return self.say(format!("can't write {}: {e}", crate::config::tilde(&p)));
+        }
+        self.open_jobs_file(&p);
+        self.say(format!("added {name}: fill in its prompt and schedule, then save"));
+    }
+
+    fn open_jobs_file(&mut self, p: &Path) {
+        let view = self.current.clone().or_else(|| self.roots.first().map(|w| w.path.clone()));
+        let Some(view) = view else { return };
+        match self.open_file_in(&view, p) {
+            Ok(_) => {
+                if self.current.as_ref() != Some(&view) {
+                    self.open_view(view);
+                }
+                self.focus_panes();
+            }
+            Err(e) => self.say(format!("can't open jobs.toml: {e}")),
+        }
+    }
+}
+
+/// The event the jobs file watcher sends.
+pub(super) fn changed(_: Vec<PathBuf>) -> Ev {
+    Ev::Jobs
+}
