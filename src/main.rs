@@ -271,7 +271,9 @@ impl ApplicationHandler<Ev> for Runner {
             }
         }
         // Sleep until the next event, or a time-based state change. No idle ticks.
-        el.set_control_flow(match app.next_deadline() {
+        // An animation on screen (a working agent's pulse) adds its next frame.
+        let anim = (self.bufs.animating && !self.occluded).then(|| Instant::now() + ui::ANIM_FRAME);
+        el.set_control_flow(match app.next_deadline().into_iter().chain(anim).min() {
             Some(d) if d > Instant::now() => ControlFlow::WaitUntil(d),
             Some(_) => ControlFlow::Poll,
             None => ControlFlow::Wait,

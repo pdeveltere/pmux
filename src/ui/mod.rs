@@ -81,6 +81,17 @@ type CellGlyph = (char, u8, f32, f32, C);
 pub struct FrameBufs {
     pub insts: Vec<Inst>,
     cells: Vec<CellGlyph>,
+    /// The frame shows something animated (a working agent's pulse): draw another one soon.
+    pub animating: bool,
+}
+
+/// How often an animated frame is redrawn.
+pub const ANIM_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+
+/// Seconds since the first frame: the clock animations run on.
+fn anim_clock() -> f32 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32()
 }
 
 pub struct Painter<'a> {
@@ -88,6 +99,8 @@ pub struct Painter<'a> {
     pub fonts: &'a mut Fonts,
     /// Scratch for a pane's glyphs, drawn after its backgrounds and cursor.
     cells: &'a mut Vec<CellGlyph>,
+    /// Set when something animated is drawn.
+    animating: &'a mut bool,
 }
 
 impl Painter<'_> {
@@ -199,8 +212,24 @@ impl Painter<'_> {
                 self.dot(cx, cy, d, color);
                 self.dot(cx, cy, d - 2.0 * (d / 4.5).round().max(1.0), bg);
             }
+            State::Working => {
+                // A ring of light swelling out and fading, and a gently breathing core.
+                *self.animating = true;
+                let t = anim_clock();
+                let wave = (t / 1.4).fract();
+                let ease = 1.0 - (1.0 - wave) * (1.0 - wave);
+                let a = 0.55 * (1.0 - wave) * (1.0 - wave);
+                self.soft_dot(cx, cy, d * (1.0 + 1.1 * ease), [color[0], color[1], color[2], a]);
+                let breathe = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.4).sin();
+                self.soft_dot(cx, cy, d * (0.82 + 0.18 * breathe), color);
+            }
             _ => self.dot(cx, cy, d, color),
         }
+    }
+
+    /// A dot at a fractional size and position, so it can grow smoothly frame to frame.
+    fn soft_dot(&mut self, cx: f32, cy: f32, d: f32, color: C) {
+        self.out.push(Inst { rect: [cx - d / 2.0, cy - d / 2.0, d, d], uv: [0.0; 4], color, misc: [RECT, d / 2.0, 0.0, 0.0] });
     }
 
     /// A 1px outline inside `r`.
@@ -215,7 +244,8 @@ impl Painter<'_> {
 /// Build the frame into `bufs.insts` (replacing what was there).
 pub fn frame(app: &App, fonts: &mut Fonts, bufs: &mut FrameBufs) {
     bufs.insts.clear();
-    let mut p = Painter { out: &mut bufs.insts, fonts, cells: &mut bufs.cells };
+    bufs.animating = false;
+    let mut p = Painter { out: &mut bufs.insts, fonts, cells: &mut bufs.cells, animating: &mut bufs.animating };
     if app.show_sidebar {
         sidebar(app, &mut p);
     }
