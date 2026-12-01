@@ -20,6 +20,8 @@ struct JobCfg {
     dir: String,
     /// Asked of Claude Code: `claude '<prompt>'`.
     prompt: Option<String>,
+    /// Claude model for the prompt (`claude --model <model>`), e.g. `sonnet`.
+    model: Option<String>,
     /// Or any shell command.
     command: Option<String>,
     #[serde(default = "yes")]
@@ -41,8 +43,8 @@ pub struct Job {
 }
 
 pub enum What {
-    /// Asked of Claude Code.
-    Prompt(String),
+    /// Asked of Claude Code, with the model to use (Claude Code's default when `None`).
+    Prompt(String, Option<String>),
     /// A shell command.
     Command(String),
 }
@@ -59,7 +61,7 @@ impl Job {
         let (ext, body) = match &self.what {
             What::Command(c) if c.len() <= TYPED_MAX => return Ok(c.clone()),
             What::Command(c) => ("sh", c),
-            What::Prompt(p) => ("md", p),
+            What::Prompt(p, _) => ("md", p),
         };
         let dir = crate::config::state_dir().join("jobs");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -67,8 +69,9 @@ impl Job {
         let f = dir.join(format!("{slug}.{ext}"));
         std::fs::write(&f, body).map_err(|e| format!("{}: {e}", crate::config::tilde(&f)))?;
         let q = quote(&f.display().to_string());
-        Ok(match self.what {
-            What::Prompt(_) => format!("claude \"$(cat {q})\""),
+        Ok(match &self.what {
+            What::Prompt(_, None) => format!("claude \"$(cat {q})\""),
+            What::Prompt(_, Some(m)) => format!("claude --model {} \"$(cat {q})\"", quote(m)),
             What::Command(_) => format!("source {q}"),
         })
     }
@@ -99,7 +102,8 @@ fn parse(s: &str) -> Result<Vec<Job>, String> {
         }
         let schedule = Cron::parse(&j.schedule).map_err(bad)?;
         let what = match (j.prompt, j.command) {
-            (Some(p), None) => What::Prompt(p.trim().to_string()),
+            (Some(p), None) => What::Prompt(p.trim().to_string(), j.model),
+            (None, Some(_)) if j.model.is_some() => return Err(bad("model is for a prompt, not a command".into())),
             (None, Some(c)) => What::Command(c.trim().to_string()),
             _ => return Err(bad("give it a prompt or a command (one of them)".into())),
         };
@@ -163,7 +167,7 @@ pub fn set_enabled(text: &str, name: &str, on: bool) -> Result<String, String> {
 /// A job for `dir` to fill in, appended to `jobs.toml` by "New job here…".
 pub fn template(dir: &str, name: &str) -> String {
     format!(
-        "\n[[job]]\nname = \"{name}\"\n# minute hour day month weekday (local time): 08:00 on weekdays\nschedule = \"0 8 * * 1-5\"\ndir = \"{dir}\"\nprompt = \"\"\"\nDescribe the task for Claude here.\n\"\"\"\n# Or instead of a prompt, any shell command:\n# command = \"make check\"\n# enabled = false  # keep it, but don't run it\n"
+        "\n[[job]]\nname = \"{name}\"\n# minute hour day month weekday (local time): 08:00 on weekdays\nschedule = \"0 8 * * 1-5\"\ndir = \"{dir}\"\nprompt = \"\"\"\nDescribe the task for Claude here.\n\"\"\"\n# model = \"sonnet\"  # Claude model for the prompt (default: Claude Code's)\n# Or instead of a prompt, any shell command:\n# command = \"make check\"\n# enabled = false  # keep it, but don't run it\n"
     )
 }
 
@@ -180,7 +184,7 @@ mod tests {
             "[[job]]\nname = \"check\"\nschedule = \"0 8 * * 1-5\"\ndir = \"/tmp\"\nprompt = \"\"\"\nIt's \\\\ fine\nok\n\"\"\"\n\n[[job]]\nname = \"b\"\nschedule = \"@hourly\"\ndir = \"/tmp\"\ncommand = \"make\"\nenabled = false\n",
         )
         .unwrap();
-        assert!(matches!(&j[0].what, What::Prompt(p) if p == "It's \\ fine\nok"));
+        assert!(matches!(&j[0].what, What::Prompt(p, None) if p == "It's \\ fine\nok"));
         assert!(j[0].enabled && !j[1].enabled);
         assert!(matches!(&j[1].what, What::Command(c) if c == "make"));
         assert_eq!((j[0].line, j[1].line), (0, 9));
@@ -188,6 +192,9 @@ mod tests {
         assert!(parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\n").is_err());
         assert!(parse("[[job]]\nname=\"x\"\nschedule=\"nope\"\ndir=\"/\"\ncommand=\"a\"\n").is_err());
         assert!(parse(&format!("{HEADER}{}", template("~/x", "new job"))).is_ok());
+        let m = parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\nprompt=\"hi\"\nmodel=\"sonnet\"\n").unwrap();
+        assert!(matches!(&m[0].what, What::Prompt(_, Some(s)) if s == "sonnet"));
+        assert!(parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\ncommand=\"a\"\nmodel=\"sonnet\"\n").is_err());
 
         let t = "# top\n[[job]]\nname = \"a\" # keep\nschedule = \"@daily\"\ndir = \"/\"\ncommand = \"x\"\n";
         let off = set_enabled(t, "a", false).unwrap();
