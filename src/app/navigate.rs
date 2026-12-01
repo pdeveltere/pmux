@@ -48,10 +48,19 @@ impl App {
         self.kill_panes(ids);
     }
 
+    /// Close the focused pane. With no pane left, close the shown folder instead when nothing is
+    /// under it (no subfolders, no worktrees): it leaves the sidebar, files stay. A shown worktree
+    /// stays: closing one deletes its checkout.
     pub(super) fn close_focused(&mut self) {
         if let Some(id) = self.focused() {
             self.remember_closed(&[id]);
             self.kill_pane(id);
+            return;
+        }
+        let Some(cur) = self.current.clone() else { return };
+        let bare = self.folder_at(&cur).is_some_and(|f| !f.can_fold());
+        if bare && self.panes_in(&cur).is_empty() {
+            self.close(super::Close::Folder(cur));
         }
     }
 
