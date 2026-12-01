@@ -9,10 +9,13 @@ use winit::window::Window;
 pub const ATLAS: u32 = 1024;
 pub const ATLAS_MAX: u32 = 4096;
 
-/// `Inst::misc[0]` kinds: solid (optionally rounded) rect, alpha-mask glyph, color glyph (emoji).
+/// `Inst::misc[0]` kinds: solid (optionally rounded) rect, alpha-mask glyph, color glyph (emoji),
+/// and a round-capped arc of a ring filling the quad (misc: kind, thickness, start, sweep; radians,
+/// clockwise from 3 o'clock).
 pub const RECT: f32 = 0.0;
 pub const MASK: f32 = 1.0;
 pub const COLOR: f32 = 2.0;
+pub const ARC: f32 = 3.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -68,6 +71,21 @@ struct Out {
       let d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
       a = a * clamp(0.5 - d, 0.0, 1.0);
     }
+    return vec4<f32>(o.color.rgb * a, a);
+  }
+  if (kind > 2.5) {
+    let w = o.misc.y;
+    let half = o.misc.w * 0.5;
+    let r = o.size.x * 0.5 - w * 0.5;
+    let p = o.local - o.size * 0.5;
+    let m = o.misc.z + half;
+    var q = vec2<f32>(p.x * cos(m) + p.y * sin(m), -p.x * sin(m) + p.y * cos(m));
+    q.y = abs(q.y);
+    var d = abs(length(q) - r) - w * 0.5;
+    if (atan2(q.y, q.x) > half) {
+      d = length(q - r * vec2<f32>(cos(half), sin(half))) - w * 0.5;
+    }
+    let a = o.color.a * clamp(0.5 - d, 0.0, 1.0);
     return vec4<f32>(o.color.rgb * a, a);
   }
   let t = textureSampleLevel(tex, samp, o.uv, 0.0);

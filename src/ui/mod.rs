@@ -11,7 +11,7 @@ use crate::app::{
     PromptKind, Row, State, TabHit, Tree, TreeRow, R,
 };
 use crate::git::FileState;
-use crate::gpu::{Inst, COLOR, MASK, RECT};
+use crate::gpu::{Inst, ARC, COLOR, MASK, RECT};
 use crate::icons::{self, Icon};
 use crate::text::{Fonts, Glyph};
 use alacritty_terminal::grid::Dimensions;
@@ -213,23 +213,23 @@ impl Painter<'_> {
                 self.dot(cx, cy, d - 2.0 * (d / 4.5).round().max(1.0), bg);
             }
             State::Working => {
-                // A ring of light swelling out and fading, and a gently breathing core.
+                // A faint track with a bright arc sweeping round it, its length breathing.
                 *self.animating = true;
                 let t = anim_clock();
-                let wave = (t / 1.4).fract();
-                let ease = 1.0 - (1.0 - wave) * (1.0 - wave);
-                let a = 0.55 * (1.0 - wave) * (1.0 - wave);
-                self.soft_dot(cx, cy, d * (1.0 + 1.1 * ease), [color[0], color[1], color[2], a]);
-                let breathe = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.4).sin();
-                self.soft_dot(cx, cy, d * (0.82 + 0.18 * breathe), color);
+                let (w, tau, s) = (d * 0.2, std::f32::consts::TAU, d * 1.04);
+                let ring = R { x: cx - s / 2.0, y: cy - s / 2.0, w: s, h: s };
+                self.arc(ring, w, 0.0, tau, [color[0], color[1], color[2], 0.22]);
+                let sweep = tau * (0.18 + 0.085 * (1.0 + (t * tau * 0.7).sin()));
+                self.arc(ring, w, (t * tau * 1.1) % tau, sweep, color);
             }
             _ => self.dot(cx, cy, d, color),
         }
     }
 
-    /// A dot at a fractional size and position, so it can grow smoothly frame to frame.
-    fn soft_dot(&mut self, cx: f32, cy: f32, d: f32, color: C) {
-        self.out.push(Inst { rect: [cx - d / 2.0, cy - d / 2.0, d, d], uv: [0.0; 4], color, misc: [RECT, d / 2.0, 0.0, 0.0] });
+    /// An arc of the ring filling square `r`, `w` thick: from `start`, `sweep` long (radians,
+    /// clockwise from 3 o'clock), with round caps.
+    fn arc(&mut self, r: R, w: f32, start: f32, sweep: f32, color: C) {
+        self.out.push(Inst { rect: [r.x, r.y, r.w, r.h], uv: [0.0; 4], color, misc: [ARC, w, start, sweep] });
     }
 
     /// A 1px outline inside `r`.
