@@ -209,8 +209,9 @@ impl App {
                 items.push(item("Show last run", Action::ShowPane(id)));
             }
             items.extend([sep(), item("Edit job", Action::EditJobs(Some(self.jobs[i].line)))]);
+        } else {
+            items.push(item("Edit jobs…", Action::EditJobs(None)));
         }
-        items.push(item("Edit jobs…", Action::EditJobs(None)));
         self.show_menu(items, x, y);
     }
 
