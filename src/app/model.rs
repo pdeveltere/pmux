@@ -46,9 +46,14 @@ impl Project {
     pub fn branch(&self) -> Option<&str> {
         self.worktrees.as_ref()?.iter().find(|w| w.main).map(|w| w.branch.as_str())
     }
-    /// Worktrees listed under the project: all, except a main checkout on the default branch (that *is* the project row).
+    /// Worktrees listed under the project: the linked ones. The main checkout is the project row
+    /// itself, whatever branch it's on (the row names a branch other than the default).
     pub fn listed(&self) -> impl Iterator<Item = (usize, &git::Worktree)> {
-        self.worktrees.iter().flatten().enumerate().filter(|(_, w)| !(w.main && is_default_branch(&w.branch)))
+        self.worktrees.iter().flatten().enumerate().filter(|(_, w)| !w.main)
+    }
+    /// The main checkout's branch when it isn't the default one, shown beside the project's name.
+    pub fn off_branch(&self) -> Option<&str> {
+        self.branch().filter(|b| !is_default_branch(b))
     }
     pub fn has_linked(&self) -> bool {
         self.listed().next().is_some()
