@@ -49,6 +49,47 @@ pub fn find(text: &str, at: usize, root: &Path) -> Option<Link> {
     file_link(tok, root)
 }
 
+/// How many extra lines a path may run onto when a program wraps it with hard newlines.
+const MAX_HARD_WRAPS: usize = 3;
+
+/// The link at char `at` of `lines[idx]`. Programs that lay out their own text (Claude Code,
+/// for one) break a long path with real newlines, so the terminal can't tell it wrapped: the
+/// longest existing path made by joining the clicked line with its neighbours (indents trimmed)
+/// wins over the piece on the clicked line alone.
+pub fn find_wrapped(lines: &[String], idx: usize, at: usize, root: &Path) -> Option<Link> {
+    let base = find(&lines[idx], at, root);
+    let mut best = base.as_ref().and_then(|l| match l {
+        Link::File { path, .. } => Some(path.as_os_str().len()),
+        Link::Url(_) => None,
+    });
+    if matches!(base, Some(Link::Url(_))) {
+        return base;
+    }
+    let mut out = base;
+    for b in 0..=idx.min(MAX_HARD_WRAPS) {
+        for f in 0..lines.len().saturating_sub(idx + 1).min(MAX_HARD_WRAPS) + 1 {
+            if b == 0 && f == 0 {
+                continue;
+            }
+            let (mut text, mut cat) = (String::new(), 0);
+            for (i, l) in lines[idx - b..=idx + f].iter().enumerate() {
+                let lead = l.chars().take_while(|c| c.is_whitespace()).count();
+                if i == b {
+                    cat = text.chars().count() + at.saturating_sub(lead);
+                }
+                text.push_str(l.trim());
+            }
+            if let Some(Link::File { path, line, col }) = find(&text, cat, root) {
+                if best.is_none_or(|n| path.as_os_str().len() > n) {
+                    best = Some(path.as_os_str().len());
+                    out = Some(Link::File { path, line, col });
+                }
+            }
+        }
+    }
+    out
+}
+
 /// `path[:line[:col]]`, if that file (or folder) exists.
 fn file_link(tok: &str, root: &Path) -> Option<Link> {
     let mut parts = tok.splitn(3, ':');
@@ -77,29 +118,50 @@ impl App {
         let top = -(g.history_size() as i32);
         let bottom = g.screen_lines() as i32 - 1;
         let wraps = |l: i32| g[Line(l)][Column(cols - 1)].flags.contains(Flags::WRAPLINE);
-        let mut first = pt.line.0;
-        while first > top && wraps(first - 1) {
-            first -= 1;
-        }
-        let mut last = pt.line.0;
-        while last < bottom && wraps(last) {
-            last += 1;
-        }
-        let mut text = String::new();
+        // The logical line (soft-wrapped rows) holding row `l`: its first and last rows.
+        let logical = |l: i32| {
+            let (mut first, mut last) = (l, l);
+            while first > top && wraps(first - 1) {
+                first -= 1;
+            }
+            while last < bottom && wraps(last) {
+                last += 1;
+            }
+            (first, last)
+        };
         let mut at = 0;
-        for l in first..=last {
-            for c in 0..cols {
-                let cell = &g[Line(l)][Column(c)];
-                if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
-                    continue;
+        let text = |(first, last): (i32, i32), at: &mut usize| {
+            let mut text = String::new();
+            for l in first..=last {
+                for c in 0..cols {
+                    let cell = &g[Line(l)][Column(c)];
+                    if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                        continue;
+                    }
+                    if Line(l) == pt.line && Column(c) == pt.column {
+                        *at = text.chars().count();
+                    }
+                    text.push(cell.c);
                 }
-                if Line(l) == pt.line && Column(c) == pt.column {
-                    at = text.chars().count();
-                }
-                text.push(cell.c);
+            }
+            text
+        };
+        let here = logical(pt.line.0);
+        let mut lines = vec![text(here, &mut at)];
+        let (mut up, mut down) = (here, here);
+        let mut idx = 0;
+        for _ in 0..MAX_HARD_WRAPS {
+            if up.0 > top {
+                up = logical(up.0 - 1);
+                lines.insert(0, text(up, &mut 0));
+                idx += 1;
+            }
+            if down.1 < bottom {
+                down = logical(down.1 + 1);
+                lines.push(text(down, &mut 0));
             }
         }
-        find(&text, at, &p.view)
+        find_wrapped(&lines, idx, at, &p.view)
     }
 
     /// Open a link: URLs in the browser, files in an editor tab (at their line), folders in Finder.
@@ -143,7 +205,7 @@ fn open_external(what: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{find, Link};
+    use super::{find, find_wrapped, Link};
     use std::path::Path;
 
     #[test]
@@ -162,5 +224,17 @@ mod tests {
         assert_eq!(find("plain words", 2, root), None);
         let t = "--- a/src/main.rs";
         assert_eq!(find(t, 8, root), Some(Link::File { path: root.join("src/main.rs"), line: None, col: None }));
+    }
+
+    #[test]
+    fn hard_wrapped_paths() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let lines: Vec<String> = ["see the /", "  src/app/li", "  nks.rs file", "next"].map(String::from).into();
+        let want = Some(Link::File { path: root.join("src/app/links.rs"), line: None, col: None });
+        assert_eq!(find_wrapped(&lines, 1, 3, root), want);
+        assert_eq!(find_wrapped(&lines, 2, 3, root), want);
+        let lines: Vec<String> = ["Cargo.toml", "  and more"].map(String::from).into();
+        let want = Some(Link::File { path: root.join("Cargo.toml"), line: None, col: None });
+        assert_eq!(find_wrapped(&lines, 0, 2, root), want);
     }
 }
