@@ -41,6 +41,7 @@ impl App {
                 Edge::Sidebar => self.sidebar_w = self.panel_width(x),
                 Edge::Files => self.files_w = self.panel_width(self.w - x),
                 Edge::Agents => self.resize_agents(y),
+                Edge::Jobs => self.resize_jobs(y),
             }
             self.dirty = true;
             return;
@@ -92,7 +93,7 @@ impl App {
 
     /// What's under the mouse: hovered rows/buttons and the cursor shape.
     fn update_hover(&mut self, x: f32, y: f32) {
-        let (mut hover, mut tab, mut file, mut agent, mut plus) = (None, None, None, None, false);
+        let (mut hover, mut tab, mut file, mut agent, mut job, mut plus) = (None, None, None, None, None, false);
         let button = self.panel_button_at(x, y);
         let mut icon = CursorIcon::Default;
         let mut link = None;
@@ -101,13 +102,15 @@ impl App {
                 icon = CursorIcon::Pointer;
             } else if self.edge_at(x).is_some() {
                 icon = CursorIcon::ColResize;
-            } else if self.agents_edge_at(x, y) {
+            } else if self.agents_edge_at(x, y) || self.jobs_edge_at(x, y) {
                 icon = CursorIcon::RowResize;
+            } else if self.jobs_rect().contains(x, y) {
+                job = self.job_row_at(y);
             } else if self.files_rect().contains(x, y) {
                 file = self.files_row_at(y);
                 link = self.files_link_at(x, y);
             } else if self.agents_rect().contains(x, y) {
-                agent = if self.show_jobs { self.job_row_at(y) } else { self.agent_row_at(y) };
+                agent = self.agent_row_at(y);
             } else if self.sidebar_plus().contains(x, y) {
                 plus = true;
             } else if self.sidebar_rect().contains(x, y) {
@@ -116,7 +119,7 @@ impl App {
                 icon = self.pane_cursor(pr.id, x, y);
             }
             tab = self.tab_at(x, y);
-            if plus || hover.is_some() || file.is_some() || tab.is_some() || agent.is_some() {
+            if plus || hover.is_some() || file.is_some() || tab.is_some() || agent.is_some() || job.is_some() {
                 icon = CursorIcon::Pointer;
             }
         }
@@ -124,11 +127,27 @@ impl App {
             self.link_hover = link.map(|i| (i, std::time::Instant::now()));
             self.dirty = true;
         }
-        if (hover, tab, file, agent, button, plus)
-            != (self.hover, self.tab_hover, self.files_hover, self.agents_hover, self.status_hover, self.plus_hover)
+        let now = (hover, tab, file, agent, job, button, plus);
+        if now
+            != (
+                self.hover,
+                self.tab_hover,
+                self.files_hover,
+                self.agents_hover,
+                self.jobs_hover,
+                self.status_hover,
+                self.plus_hover,
+            )
         {
-            (self.hover, self.tab_hover, self.files_hover, self.agents_hover, self.status_hover, self.plus_hover) =
-                (hover, tab, file, agent, button, plus);
+            (
+                self.hover,
+                self.tab_hover,
+                self.files_hover,
+                self.agents_hover,
+                self.jobs_hover,
+                self.status_hover,
+                self.plus_hover,
+            ) = now;
             self.dirty = true;
         }
         self.set_cursor(icon);
@@ -187,8 +206,21 @@ impl App {
             self.resizing = (b == MouseButton::Left).then_some(Edge::Agents);
             return;
         }
+        if free && edge.is_none() && self.jobs_edge_at(x, y) {
+            self.resizing = (b == MouseButton::Left).then_some(Edge::Jobs);
+            return;
+        }
         if free && edge == Some(Edge::Files) {
             self.resizing = (b == MouseButton::Left).then_some(Edge::Files);
+            return;
+        }
+        if self.jobs_rect().contains(x, y) && edge.is_none() {
+            match b {
+                MouseButton::Left => self.jobs_click(y),
+                MouseButton::Right if free => self.jobs_menu(y, x),
+                _ => {}
+            }
+            self.update_hover(x, y);
             return;
         }
         if free && self.files_rect().contains(x, y) {
@@ -203,11 +235,8 @@ impl App {
             return;
         }
         if in_sidebar && self.agents_rect().contains(x, y) {
-            match b {
-                MouseButton::Left if self.show_jobs => self.jobs_click(y),
-                MouseButton::Left => self.agents_click(y),
-                MouseButton::Right if self.show_jobs && free => self.jobs_menu(y, x),
-                _ => {}
+            if b == MouseButton::Left {
+                self.agents_click(y);
             }
             self.update_hover(x, y);
             return;
@@ -382,6 +411,10 @@ impl App {
                 self.finder_hover(x, y);
             }
             return;
+        }
+        if self.jobs_rect().contains(x, y) {
+            self.jobs_scroll(n);
+            return self.update_hover(x, y);
         }
         if self.files_rect().contains(x, y) {
             self.files_scroll(n);

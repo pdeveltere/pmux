@@ -190,7 +190,7 @@ impl App {
         vec![
             (super::Panel::Sidebar, left(0.0)),
             (super::Panel::Agents, left(1.0)),
-            (super::Panel::Jobs, left(2.0)),
+            (super::Panel::Jobs, R { x: r.w - self.px(6.0) - 2.0 * w - gap, y, w, h }),
             (super::Panel::Files, R { x: r.w - self.px(6.0) - w, y, w, h }),
         ]
     }
@@ -199,20 +199,47 @@ impl App {
         self.panel_buttons().into_iter().find(|(_, r)| r.contains(x, y)).map(|(p, _)| p)
     }
 
-    /// File explorer on the right; empty when hidden or no view is open.
-    pub fn files_rect(&self) -> R {
-        if !self.show_files || self.explorer().is_none() {
+    /// The right column: file explorer above the jobs panel; empty when neither is shown.
+    pub fn right_rect(&self) -> R {
+        if !self.explorer_shown() && !self.show_jobs {
             return R::default();
         }
         let w = self.px(self.files_w).min((self.w - self.sidebar_rect().w - self.px(200.0)).max(0.0));
         R { x: self.w - w, y: 0.0, w, h: self.h - self.px(STATUS_H) }
     }
 
+    fn explorer_shown(&self) -> bool {
+        self.show_files && self.explorer().is_some()
+    }
+
+    /// File explorer: the right column above the jobs panel; empty when hidden or no view is open.
+    pub fn files_rect(&self) -> R {
+        if !self.explorer_shown() {
+            return R::default();
+        }
+        let c = self.right_rect();
+        R { h: (self.jobs_rect().y - c.y).max(0.0), ..c }
+    }
+
+    /// Jobs panel: the bottom of the right column, or all of it without the explorer.
+    pub fn jobs_rect(&self) -> R {
+        let c = self.right_rect();
+        if !self.show_jobs {
+            return R { y: c.y + c.h, h: 0.0, ..c };
+        }
+        if !self.explorer_shown() {
+            return c;
+        }
+        let min = self.px(PANEL_HEADER_H + ROW_H);
+        let h = (c.h * self.jobs_share).round().clamp(min.min(c.h), (c.h - min).max(min.min(c.h)));
+        R { y: c.y + c.h - h, h, ..c }
+    }
+
     /// Between the sidebar and the explorer, below the tab bar.
     pub fn pane_area(&self) -> R {
         let x = self.sidebar_rect().w;
         let top = self.tab_bar().h;
-        R { x, y: top, w: (self.w - x - self.files_rect().w).max(0.0), h: (self.h - self.px(STATUS_H) - top).max(0.0) }
+        R { x, y: top, w: (self.w - x - self.right_rect().w).max(0.0), h: (self.h - self.px(STATUS_H) - top).max(0.0) }
     }
 
     /// Sidebar content: the panel minus its right border.
@@ -300,7 +327,7 @@ impl App {
     /// The panel edge under x, if any.
     pub(super) fn edge_at(&self, x: f32) -> Option<super::Edge> {
         let grab = self.px(EDGE_GRAB);
-        let f = self.files_rect();
+        let f = self.right_rect();
         if self.show_sidebar && (x - self.sidebar_rect().w).abs() <= grab {
             Some(super::Edge::Sidebar)
         } else if f.w > 0.0 && (x - f.x).abs() <= grab {
@@ -323,7 +350,7 @@ impl App {
     pub fn tab_bar(&self) -> R {
         let x = self.sidebar_rect().w;
         let h = if self.current.is_some() { self.px(TAB_H) } else { 0.0 };
-        R { x, y: 0.0, w: (self.w - x - self.files_rect().w).max(0.0), h }
+        R { x, y: 0.0, w: (self.w - x - self.right_rect().w).max(0.0), h }
     }
 
     /// (tab, its × button) per tab of the current view, then the + (new tab) button.

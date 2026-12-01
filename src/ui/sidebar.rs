@@ -131,9 +131,6 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
     }
     let line = app.hairline();
     p.rect(R { h: line, ..area }, th().border);
-    if app.show_jobs {
-        return jobs(app, p);
-    }
     let rows = app.agent_rows();
     let header = app.agents_header();
     panel_header(app, p, R { y: header.y + line, h: header.h - line, ..header }, "Agents", false);
@@ -206,14 +203,23 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
     }
 }
 
-/// Jobs panel, in the agents panel's place: each project's scheduled jobs, with when they run next
-/// and their last run's state.
-fn jobs(app: &App, p: &mut Painter) {
+/// Jobs panel, on the right below the explorer: each project's scheduled jobs, with when they run
+/// next and their last run's state.
+pub(super) fn jobs(app: &App, p: &mut Painter) {
+    let area = app.jobs_rect();
+    if area.h <= 0.0 || area.w <= 0.0 {
+        return;
+    }
+    panel(app, p, area, false);
     let line = app.hairline();
-    let header = app.agents_header();
-    panel_header(app, p, R { y: header.y + line, h: header.h - line, ..header }, "Jobs", false);
+    let mut header = app.jobs_header();
+    if app.files_rect().h > 0.0 {
+        p.rect(R { h: line, ..area }, th().border);
+        header = R { y: header.y + line, h: header.h - line, ..header };
+    }
+    panel_header(app, p, header, "Jobs", false);
     let rows = app.job_rows();
-    let tree = app.agents_tree(rows.len());
+    let tree = app.jobs_tree(rows.len());
     let now = crate::cron::now();
     let focused = app.focused();
     let dd = app.px(7.0);
@@ -221,7 +227,7 @@ fn jobs(app: &App, p: &mut Painter) {
         let t = tree.row(0, i);
         let r = t.bg;
         let left = r.x + app.px(12.0);
-        let hover = app.agents_hover == Some(i);
+        let hover = app.jobs_hover == Some(i);
         match &rows[i] {
             JobRow::Gap => {}
             JobRow::Header(place) => {

@@ -156,7 +156,7 @@ impl App {
         let c = self.sidebar_content();
         if c.h > 0.0 {
             self.agents_share = ((c.y + c.h - y) / c.h).clamp(0.0, 1.0);
-            let len = self.bottom_len();
+            let len = self.agent_rows().len();
             self.agents_top = self.agents_tree(len).top;
         }
     }
@@ -191,17 +191,8 @@ impl App {
         }
     }
 
-    /// Rows in the bottom panel: agents, or jobs.
-    fn bottom_len(&self) -> usize {
-        if self.show_jobs {
-            self.job_rows().len()
-        } else {
-            self.agent_rows().len()
-        }
-    }
-
     pub(super) fn agents_scroll(&mut self, n: i32) {
-        let len = self.bottom_len();
+        let len = self.agent_rows().len();
         let cap = self.agents_tree(len).capacity();
         self.agents_top = (self.agents_top as i32 - n).clamp(0, len.saturating_sub(cap) as i32) as usize;
     }

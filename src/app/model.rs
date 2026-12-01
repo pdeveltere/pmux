@@ -473,6 +473,8 @@ pub(super) enum Edge {
     Files,
     /// The line between the workspace tree and the agents panel.
     Agents,
+    /// The line between the file explorer and the jobs panel.
+    Jobs,
 }
 
 #[cfg(test)]

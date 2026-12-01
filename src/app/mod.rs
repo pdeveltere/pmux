@@ -135,8 +135,13 @@ pub struct App {
     pub show_sidebar: bool,
     /// Agents panel shown (at the bottom of the sidebar, when that's shown).
     pub show_agents: bool,
-    /// The bottom panel lists the scheduled jobs instead of the agents.
+    /// Jobs panel shown (on the right, below the file explorer).
     pub show_jobs: bool,
+    /// Jobs panel row under the mouse, and its scroll (first visible row).
+    pub jobs_hover: Option<usize>,
+    jobs_top: usize,
+    /// Share of the right column's height the jobs panel takes when the explorer is shown too.
+    pub jobs_share: f32,
     /// Scheduled jobs (`jobs.toml`), when each last ran, and why the file can't be used.
     pub jobs: Vec<crate::jobs::Job>,
     pub job_runs: HashMap<String, crate::jobs::Run>,
@@ -313,6 +318,9 @@ impl App {
             show_sidebar: true,
             show_agents: true,
             show_jobs: false,
+            jobs_hover: None,
+            jobs_top: 0,
+            jobs_share: AGENTS_SHARE,
             jobs: Vec::new(),
             job_runs: crate::jobs::load_runs(),
             jobs_error: None,
@@ -677,8 +685,8 @@ impl App {
     pub fn panel_shown(&self, p: Panel) -> bool {
         match p {
             Panel::Sidebar => self.show_sidebar,
-            Panel::Agents => self.show_sidebar && self.show_agents && !self.show_jobs,
-            Panel::Jobs => self.show_sidebar && self.show_agents && self.show_jobs,
+            Panel::Agents => self.show_sidebar && self.show_agents,
+            Panel::Jobs => self.show_jobs,
             Panel::Files => self.show_files && self.explorer().is_some(),
         }
     }
@@ -698,15 +706,15 @@ impl App {
                     }
                 }
             }
-            // Agents and jobs share the bottom panel: showing one replaces the other.
-            Panel::Agents | Panel::Jobs => {
+            Panel::Agents => {
                 self.show_agents = on;
-                if on {
-                    self.show_jobs = p == Panel::Jobs;
-                    self.agents_top = 0;
-                }
                 self.agents_hover = None;
                 self.show_sidebar |= on;
+            }
+            Panel::Jobs => {
+                self.show_jobs = on;
+                self.jobs_top = 0;
+                self.jobs_hover = None;
             }
             Panel::Files if on => self.show_files_panel(),
             Panel::Files => self.hide_files(),

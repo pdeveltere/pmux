@@ -21,7 +21,7 @@ use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
 use overlay::{finder, link_tooltip, menu, status};
 use panes::{panes, tabs};
-use sidebar::{files, sidebar};
+use sidebar::{files, jobs, sidebar};
 
 use crate::theme::{rgb, Theme, C};
 
@@ -222,6 +222,7 @@ pub fn frame(app: &App, fonts: &mut Fonts, bufs: &mut FrameBufs) {
     panes(app, &mut p);
     tabs(app, &mut p);
     files(app, &mut p);
+    jobs(app, &mut p);
     status(app, &mut p);
     finder(app, &mut p);
     menu(app, &mut p);

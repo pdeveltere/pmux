@@ -1,7 +1,7 @@
-//! Jobs panel (the sidebar's bottom panel, in place of the agents): scheduled jobs from
+//! Jobs panel (on the right, below the file explorer): scheduled jobs from
 //! `~/.pmux/jobs.toml`, grouped by project. A job whose time has come runs in a new tab of its
 //! folder without taking you there; a run missed while pmux was closed happens when it opens.
-use super::{item, sep, Action, App, Ev};
+use super::{item, sep, Action, App, Ev, Tree, R};
 use crate::cron;
 use crate::jobs::{self, Job, Run};
 use std::path::{Path, PathBuf};
@@ -166,10 +166,51 @@ impl App {
         rows
     }
 
+    // ---- geometry ----
+
+    /// The panel minus its left border.
+    pub(super) fn jobs_content(&self) -> R {
+        let r = self.jobs_rect();
+        let line = if r.w > 0.0 { self.hairline() } else { 0.0 };
+        R { x: r.x + line, w: (r.w - line).max(0.0), ..r }
+    }
+
+    pub fn jobs_header(&self) -> R {
+        self.header_of(self.jobs_content())
+    }
+
+    /// The panel's rows, scrolled by `jobs_top`.
+    pub fn jobs_tree(&self, len: usize) -> Tree {
+        let t = self.make_tree(self.below_header(self.jobs_content()), 0, len);
+        let top = self.jobs_top.min(len.saturating_sub(t.capacity()));
+        Tree { top, ..t }
+    }
+
+    /// Is (x, y) on the line between the explorer and the jobs panel?
+    pub(super) fn jobs_edge_at(&self, x: f32, y: f32) -> bool {
+        let (a, f) = (self.jobs_rect(), self.files_rect());
+        a.h > 0.0 && f.h > 0.0 && x >= a.x && x < a.x + a.w && (y - a.y).abs() <= self.px(3.0)
+    }
+
+    /// Drag the panel's top edge to screen y.
+    pub(super) fn resize_jobs(&mut self, y: f32) {
+        let c = self.right_rect();
+        if c.h > 0.0 {
+            self.jobs_share = ((c.y + c.h - y) / c.h).clamp(0.0, 1.0);
+            self.jobs_top = self.jobs_tree(self.job_rows().len()).top;
+        }
+    }
+
+    pub(super) fn jobs_scroll(&mut self, n: i32) {
+        let len = self.job_rows().len();
+        let cap = self.jobs_tree(len).capacity();
+        self.jobs_top = (self.jobs_top as i32 - n).clamp(0, len.saturating_sub(cap) as i32) as usize;
+    }
+
     /// The clickable jobs row at screen y.
     pub(super) fn job_row_at(&self, y: f32) -> Option<usize> {
         let rows = self.job_rows();
-        self.agents_tree(rows.len()).index_at(y).filter(|&i| matches!(rows[i], JobRow::Job(_) | JobRow::Empty))
+        self.jobs_tree(rows.len()).index_at(y).filter(|&i| matches!(rows[i], JobRow::Job(_) | JobRow::Empty))
     }
 
     /// Left click: a job shows its last run, a double click opens it in `jobs.toml`; the empty
