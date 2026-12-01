@@ -126,6 +126,70 @@ fn has_styles(fs: &FontSystem, fam: &str) -> (bool, bool) {
     (faces().any(|f| f.weight >= fontdb::Weight::SEMIBOLD), faces().any(|f| f.style != fontdb::Style::Normal))
 }
 
+/// The family macOS would draw `c` with when the font at `path` (face `index`) lacks it:
+/// CoreText's cascade list, as Terminal.app uses. cosmic-text's own short fallback list picks
+/// e.g. the color emoji for ⏺. Opened by file, since CoreText won't open hidden system families
+/// (`.SF NS Mono`) by name.
+#[cfg(target_os = "macos")]
+fn system_fallback(path: &std::path::Path, index: u32, c: char) -> Option<String> {
+    use objc2_foundation::{NSString, NSURL};
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct CFRange {
+        loc: isize,
+        len: isize,
+    }
+    #[link(name = "CoreText", kind = "framework")]
+    unsafe extern "C" {
+        fn CTFontManagerCreateFontDescriptorsFromURL(url: &NSURL) -> *const c_void;
+        fn CTFontCreateWithFontDescriptor(d: *const c_void, size: f64, matrix: *const c_void) -> *const c_void;
+        fn CTFontCreateForString(font: *const c_void, s: &NSString, r: CFRange) -> *const c_void;
+        fn CTFontCopyFamilyName(font: *const c_void) -> *mut NSString;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFArrayGetCount(a: *const c_void) -> isize;
+        fn CFArrayGetValueAtIndex(a: *const c_void, i: isize) -> *const c_void;
+        fn CFRelease(o: *const c_void);
+    }
+    let url = unsafe { NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())) };
+    let text = NSString::from_str(c.encode_utf8(&mut [0u8; 4]));
+    unsafe {
+        let descs = CTFontManagerCreateFontDescriptorsFromURL(&url);
+        if descs.is_null() {
+            return None;
+        }
+        let n = CFArrayGetCount(descs);
+        let font = if n > 0 {
+            let d = CFArrayGetValueAtIndex(descs, (index as isize).min(n - 1));
+            CTFontCreateWithFontDescriptor(d, 13.0, std::ptr::null())
+        } else {
+            std::ptr::null()
+        };
+        CFRelease(descs);
+        if font.is_null() {
+            return None;
+        }
+        let fb = CTFontCreateForString(font, &text, CFRange { loc: 0, len: text.length() as isize });
+        CFRelease(font);
+        if fb.is_null() {
+            return None;
+        }
+        let fam = CTFontCopyFamilyName(fb);
+        CFRelease(fb);
+        let out = fam.as_ref().map(ToString::to_string);
+        if !fam.is_null() {
+            CFRelease(fam.cast());
+        }
+        out
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_fallback(_path: &std::path::Path, _index: u32, _c: char) -> Option<String> {
+    None
+}
+
 fn pick(fs: &FontSystem, names: &[&str]) -> Option<String> {
     let db = fs.db();
     names
@@ -290,8 +354,12 @@ impl Fonts {
     fn shape(&mut self, s: &str, px: f32, mono: bool, bold: bool, italic: bool) -> Shaped {
         let fam = if mono { self.mono.clone() } else { self.ui.clone() };
         let has = if mono { self.styles.0 } else { self.styles.1 };
+        self.shape_in(&fam, has, s, px, bold, italic)
+    }
+
+    fn shape_in(&mut self, fam: &str, has: (bool, bool), s: &str, px: f32, bold: bool, italic: bool) -> Shaped {
         // Without the face asked for, the family's regular one beats another family's.
-        let attrs = Self::attrs(&fam, bold && has.0, italic && has.1);
+        let attrs = Self::attrs(fam, bold && has.0, italic && has.1);
         let mut b = Buffer::new(&mut self.fs, Metrics::new(px, (px * 1.3).round()));
         b.set_size(None, None);
         b.set_text(s, &attrs, Shaping::Advanced, None);
@@ -327,13 +395,34 @@ impl Fonts {
             None => {
                 let px = (self.mono_pt * self.scale).round();
                 let mut buf = [0u8; 4];
-                let sh = self.shape(c.encode_utf8(&mut buf), px, true, style & 1 != 0, style & 2 != 0);
+                let (bold, italic) = (style & 1 != 0, style & 2 != 0);
+                let s = c.encode_utf8(&mut buf);
+                let fallback = if c.is_ascii() { None } else { self.fallback_family(c) };
+                let sh = match fallback {
+                    Some((fam, has)) => self.shape_in(&fam, has, s, px, bold, italic),
+                    None => self.shape(s, px, true, bold, italic),
+                };
                 let k = sh.glyphs.first().map(|g| (g.0, g.1, g.2));
                 self.cells.insert((c, style), k);
                 k
             }
         }?;
         Some((self.glyph(k.0)?, k.1, k.2))
+    }
+
+    /// The installed family the system would use for `c`, when it isn't the terminal font.
+    fn fallback_family(&mut self, c: char) -> Option<(String, (bool, bool))> {
+        let attrs = Self::attrs(&self.mono, false, false);
+        let id = self.fs.db().query(&fontdb::Query { families: &[attrs.family], ..Default::default() })?;
+        let face = self.fs.db().face(id)?;
+        let (fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _)) = &face.source else { return None };
+        let fam = system_fallback(path, face.index, c)?;
+        if face.families.iter().any(|(n, _)| *n == fam) {
+            return None;
+        }
+        let fam = pick(&self.fs, &[fam.as_str()])?;
+        let has = has_styles(&self.fs, &fam);
+        Some((fam, has))
     }
 
     pub fn ui(&mut self, s: &str, pt: f32, bold: bool, mono: bool) -> Rc<Shaped> {
