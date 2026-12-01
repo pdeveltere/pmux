@@ -41,7 +41,7 @@ impl App {
                 let mut v = vec![item("Open", Action::Open(wt.path.clone()))];
                 v.extend(path_items(&wt.path));
                 // Not while it's already being deleted: the row says "deleting…".
-                if !wt.main && !self.removing.contains(&wt.path) {
+                if !self.removing.contains(&wt.path) {
                     v.extend([
                         sep(),
                         item("Delete worktree", Action::Delete(Close::Worktree(pr.path.clone(), wt.path.clone()))),

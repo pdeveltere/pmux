@@ -25,6 +25,7 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
     draw_tree(app, p, tree, &levels, bg, active, |p, i, t| {
         let current = Some(i) == current_row;
         let mut behind_of: Option<&std::path::Path> = None;
+        let mut branch: Option<&str> = None;
         let (label, icon, fg, bold, panes): (String, &'static Icon, C, bool, Vec<u32>) = match rows[i] {
             Row::Ws(wi) => {
                 let ws = &app.workspaces[wi];
@@ -41,17 +42,13 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
             Row::Proj(wi, pi) => {
                 let pr = &app.workspaces[wi].projects[pi];
                 let folded = app.folded.contains(&proj_key(&pr.path));
-                let main_listed = pr.listed().any(|(_, w)| w.main);
                 let panes: Vec<u32> = if folded {
                     pr.view_paths().iter().flat_map(|v| app.panes_in(v)).collect()
-                } else if main_listed {
-                    vec![]
                 } else {
                     app.panes_in(&pr.path)
                 };
-                if !main_listed {
-                    behind_of = Some(&pr.path);
-                }
+                behind_of = Some(&pr.path);
+                branch = pr.off_branch();
                 (pr.name.clone(), folder(pr.has_linked() && !folded), th().text, false, panes)
             }
             Row::Wt(wi, pi, ti) => {
@@ -100,6 +97,13 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
         // Merged but not deleted yet (an agent is busy in it, or it has uncommitted files).
         } else if behind_of.is_some_and(|v| app.merged.contains_key(v)) {
             label_end = p.text_right("merged", label_end, r, 11.5, th().muted, false) - app.px(6.0);
+        }
+        // A main checkout off the default branch: its branch, muted, after the project's name.
+        if let Some(b) = branch {
+            let x = t.text_x + p.measure(&label, 13.0, bold || current) + app.px(6.0);
+            if x < label_end {
+                p.text(b, R { x, w: label_end - x, ..r }, 11.5, th().muted, false);
+            }
         }
         RowLook {
             icon,
