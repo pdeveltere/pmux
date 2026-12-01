@@ -142,6 +142,24 @@ pub fn save_runs(r: &HashMap<String, Run>) {
     }
 }
 
+/// `jobs.toml` with job `name` turned on or off, the rest of the file kept as it is. On is the
+/// default, so turning a job on drops its `enabled` line.
+pub fn set_enabled(text: &str, name: &str, on: bool) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut =
+        text.parse().map_err(|e: toml_edit::TomlError| format!("jobs.toml: {}", e.message()))?;
+    let job = doc
+        .get_mut("job")
+        .and_then(|j| j.as_array_of_tables_mut())
+        .and_then(|a| a.iter_mut().find(|t| t.get("name").and_then(|n| n.as_str()) == Some(name)))
+        .ok_or_else(|| format!("jobs.toml has no job '{name}'"))?;
+    if on {
+        job.remove("enabled");
+    } else {
+        job.insert("enabled", toml_edit::value(false));
+    }
+    Ok(doc.to_string())
+}
+
 /// A job for `dir` to fill in, appended to `jobs.toml` by "New job here…".
 pub fn template(dir: &str, name: &str) -> String {
     format!(
@@ -170,5 +188,11 @@ mod tests {
         assert!(parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\n").is_err());
         assert!(parse("[[job]]\nname=\"x\"\nschedule=\"nope\"\ndir=\"/\"\ncommand=\"a\"\n").is_err());
         assert!(parse(&format!("{HEADER}{}", template("~/x", "new job"))).is_ok());
+
+        let t = "# top\n[[job]]\nname = \"a\" # keep\nschedule = \"@daily\"\ndir = \"/\"\ncommand = \"x\"\n";
+        let off = set_enabled(t, "a", false).unwrap();
+        assert!(off.starts_with("# top\n") && off.contains("# keep") && !parse(&off).unwrap()[0].enabled);
+        assert_eq!(set_enabled(&off, "a", true).unwrap(), t);
+        assert!(set_enabled(t, "b", true).is_err());
     }
 }

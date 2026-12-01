@@ -245,15 +245,41 @@ impl App {
         let mut items = Vec::new();
         if let Some(JobRow::Job(i)) = self.job_row_at(y).map(|i| rows[i].clone()) {
             let name = self.jobs[i].name.clone();
+            let on = self.jobs[i].enabled;
             items.push(item("Run now", Action::RunJob(name.clone())));
             if let Some(id) = self.job_pane(&name) {
                 items.push(item("Show last run", Action::ShowPane(id)));
             }
+            items.extend([sep(), item(if on { "Disable" } else { "Enable" }, Action::EnableJob(name, !on))]);
             items.extend([sep(), item("Edit job", Action::EditJobs(Some(self.jobs[i].line)))]);
         } else {
             items.push(item("Edit jobs…", Action::EditJobs(None)));
         }
         self.show_menu(items, x, y);
+    }
+
+    /// Turn job `name` on or off in `jobs.toml`. Turned on, its next run counts from now, so
+    /// the times it missed while off don't run it at once.
+    pub(super) fn enable_job(&mut self, name: &str, on: bool) {
+        let p = jobs::path();
+        let text = match std::fs::read_to_string(&p) {
+            Ok(t) => t,
+            Err(e) => return self.say(format!("can't read {}: {e}", crate::config::tilde(&p))),
+        };
+        let new = match jobs::set_enabled(&text, name, on) {
+            Ok(n) => n,
+            Err(e) => return self.say(e),
+        };
+        if let Err(e) = std::fs::write(&p, new) {
+            return self.say(format!("can't write {}: {e}", crate::config::tilde(&p)));
+        }
+        if on {
+            let pane = self.job_runs.get(name).and_then(|r| r.pane);
+            self.job_runs.insert(name.to_string(), Run { last: cron::now(), pane });
+            jobs::save_runs(&self.job_runs);
+        }
+        self.reload_jobs();
+        self.say(format!("job {name} {}", if on { "on" } else { "off" }));
     }
 
     /// Open `jobs.toml` in an editor tab, at 0-based `line` (made with a short explanation if

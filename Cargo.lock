@@ -1416,6 +1416,7 @@ dependencies = [
  "serde_json",
  "swash",
  "toml",
+ "toml_edit",
  "tree-sitter",
  "tree-sitter-highlight",
  "tree-sitter-json",
@@ -2064,6 +2065,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

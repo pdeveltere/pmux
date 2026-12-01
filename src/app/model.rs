@@ -268,6 +268,8 @@ pub enum Action {
     Delete(Close),
     /// Run this scheduled job now.
     RunJob(String),
+    /// Turn this scheduled job on or off.
+    EnableJob(String, bool),
     /// Show this pane (a job's last run).
     ShowPane(u32),
     /// Open `~/.pmux/jobs.toml` (at this 0-based line).
