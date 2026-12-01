@@ -270,8 +270,8 @@ pub enum Action {
     RunJob(String),
     /// Show this pane (a job's last run).
     ShowPane(u32),
-    /// Open `~/.pmux/jobs.toml`.
-    EditJobs,
+    /// Open `~/.pmux/jobs.toml` (at this 0-based line).
+    EditJobs(Option<usize>),
     /// Add a job for this folder to `jobs.toml`.
     NewJob(PathBuf),
     Sep,

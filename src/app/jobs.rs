@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 /// Longest sleep between schedule checks while jobs are waiting. The wait is measured on a clock
 /// that stops while the Mac sleeps, so a job due during sleep runs at most this long after wake.
 const RECHECK: Duration = Duration::from_secs(300);
+/// Two clicks on a job this close together open it in `jobs.toml`.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// A row of the jobs panel.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -99,35 +101,37 @@ impl App {
     /// Run job `name` now: its command in a new tab of its folder, left in the background.
     pub(super) fn run_job(&mut self, name: &str) {
         let Some(j) = self.jobs.iter().find(|j| j.name == name) else { return };
-        let (dir, cmd, name) = (j.dir.clone(), j.cmd.clone(), j.name.clone());
-        // It counts as run even when it can't start, so a broken job doesn't retry in a loop.
-        let mut run = Run { last: cron::now(), pane: None };
-        if dir.is_dir() {
-            let view = self.job_view(&dir);
-            let before = self.views.get(&view).map(|v| v.tab);
-            match self.spawn_pane(&view, &dir, true) {
-                Ok(id) => {
-                    // The new tab waits behind the one you're looking at there.
-                    if let (Some(t), Some(v)) = (before, self.views.get_mut(&view)) {
-                        v.tab = t;
-                    }
-                    if let Some(p) = self.panes.get_mut(&id) {
-                        p.title = Some(name.clone());
-                        p.unseen = true;
-                    }
-                    self.write_pane(id, format!("{cmd}\r").as_bytes());
-                    run.pane = Some(id);
-                    self.say(format!("job {name} started"));
-                }
-                Err(e) => self.say(format!("job {name}: {e}")),
-            }
+        let (dir, name) = (j.dir.clone(), j.name.clone());
+        let started = if dir.is_dir() {
+            j.line().and_then(|cmd| self.start_job(&name, &dir, &cmd))
         } else {
-            self.say(format!("job {name}: no folder {}", crate::config::tilde(&dir)));
+            Err(format!("no folder {}", crate::config::tilde(&dir)))
+        };
+        match &started {
+            Ok(_) => self.say(format!("job {name} started")),
+            Err(e) => self.say(format!("job {name}: {e}")),
         }
-        self.job_runs.insert(name, run);
+        // It counts as run even when it can't start, so a broken job doesn't retry in a loop.
+        self.job_runs.insert(name, Run { last: cron::now(), pane: started.ok() });
         jobs::save_runs(&self.job_runs);
         self.jobs_next = self.jobs_due_next();
         self.dirty = true;
+    }
+
+    /// `cmd` in a new tab of `dir`, behind the tab you're looking at there. The new terminal.
+    fn start_job(&mut self, name: &str, dir: &Path, cmd: &str) -> Result<u32, String> {
+        let view = self.job_view(dir);
+        let before = self.views.get(&view).map(|v| v.tab);
+        let id = self.spawn_pane(&view, dir, true)?;
+        if let (Some(t), Some(v)) = (before, self.views.get_mut(&view)) {
+            v.tab = t;
+        }
+        if let Some(p) = self.panes.get_mut(&id) {
+            p.title = Some(name.to_string());
+            p.unseen = true;
+        }
+        self.write_pane(id, format!("{cmd}\r").as_bytes());
+        Ok(id)
     }
 
     /// The terminal job `name` last ran in, while it's open.
@@ -168,11 +172,19 @@ impl App {
         self.agents_tree(rows.len()).index_at(y).filter(|&i| matches!(rows[i], JobRow::Job(_) | JobRow::Empty))
     }
 
-    /// Left click: a job shows its last run; the empty panel opens `jobs.toml`.
+    /// Left click: a job shows its last run, a double click opens it in `jobs.toml`; the empty
+    /// panel opens `jobs.toml`.
     pub(super) fn jobs_click(&mut self, y: f32) {
         let rows = self.job_rows();
         match self.job_row_at(y).map(|i| rows[i].clone()) {
             Some(JobRow::Job(i)) => {
+                let now = Instant::now();
+                let double = self.job_click.is_some_and(|(j, t)| j == i && now - t < DOUBLE_CLICK);
+                self.job_click = Some((i, now));
+                if double {
+                    self.job_click = None;
+                    return self.edit_jobs(Some(self.jobs[i].line));
+                }
                 let name = self.jobs[i].name.clone();
                 match self.job_pane(&name) {
                     Some(id) => self.show_pane(id),
@@ -182,7 +194,7 @@ impl App {
                     None => self.say(format!("{name} hasn't run yet (right-click: Run now)")),
                 }
             }
-            Some(JobRow::Empty) => self.edit_jobs(),
+            Some(JobRow::Empty) => self.edit_jobs(None),
             _ => {}
         }
     }
@@ -196,14 +208,15 @@ impl App {
             if let Some(id) = self.job_pane(&name) {
                 items.push(item("Show last run", Action::ShowPane(id)));
             }
-            items.push(sep());
+            items.extend([sep(), item("Edit job", Action::EditJobs(Some(self.jobs[i].line)))]);
         }
-        items.push(item("Edit jobs…", Action::EditJobs));
+        items.push(item("Edit jobs…", Action::EditJobs(None)));
         self.show_menu(items, x, y);
     }
 
-    /// Open `jobs.toml` in an editor tab (made with a short explanation if there isn't one).
-    pub(super) fn edit_jobs(&mut self) {
+    /// Open `jobs.toml` in an editor tab, at 0-based `line` (made with a short explanation if
+    /// there isn't one).
+    pub(super) fn edit_jobs(&mut self, line: Option<usize>) {
         let p = jobs::path();
         if !p.exists() {
             if let Some(d) = p.parent() {
@@ -213,7 +226,7 @@ impl App {
                 return self.say(format!("can't make {}: {e}", crate::config::tilde(&p)));
             }
         }
-        self.open_jobs_file(&p);
+        self.open_jobs_file(&p, line);
     }
 
     /// "New job here…": a job for `dir` to fill in, added to `jobs.toml`.
@@ -229,22 +242,29 @@ impl App {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        if let Err(e) = std::fs::write(&p, text) {
+        if let Err(e) = std::fs::write(&p, &text) {
             return self.say(format!("can't write {}: {e}", crate::config::tilde(&p)));
         }
-        self.open_jobs_file(&p);
+        let line = text.lines().count().saturating_sub(jobs::template("", "").lines().count() - 1);
+        self.open_jobs_file(&p, Some(line));
         self.say(format!("added {name}: fill in its prompt and schedule, then save"));
     }
 
-    fn open_jobs_file(&mut self, p: &Path) {
+    /// Open `jobs.toml` in an editor tab of the current view, at 0-based `line` (shown at the top).
+    fn open_jobs_file(&mut self, p: &Path, line: Option<usize>) {
         let view = self.current.clone().or_else(|| self.roots.first().map(|w| w.path.clone()));
         let Some(view) = view else { return };
         match self.open_file_in(&view, p) {
-            Ok(_) => {
+            Ok(id) => {
                 if self.current.as_ref() != Some(&view) {
                     self.open_view(view);
                 }
                 self.focus_panes();
+                if let (Some(l), Some(ed)) = (line, self.panes.get_mut(&id).and_then(|p| p.editor.as_mut())) {
+                    ed.set_cursor(crate::editor::Pos::new(l, 0), false);
+                    ed.top = l;
+                    self.reveal_cursor();
+                }
             }
             Err(e) => self.say(format!("can't open jobs.toml: {e}")),
         }

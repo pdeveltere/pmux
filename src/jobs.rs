@@ -34,9 +34,44 @@ pub struct Job {
     pub name: String,
     pub schedule: Cron,
     pub dir: PathBuf,
-    /// The line typed into the new tab's shell.
-    pub cmd: String,
+    pub what: What,
     pub enabled: bool,
+    /// Where it starts in `jobs.toml` (0-based line).
+    pub line: usize,
+}
+
+pub enum What {
+    /// Asked of Claude Code.
+    Prompt(String),
+    /// A shell command.
+    Command(String),
+}
+
+/// Longest line typed into a new shell as is. Input that arrives before the shell has set up the
+/// terminal waits in the tty's line buffer, which holds about 1 KB (`MAX_CANON` on macOS): a longer
+/// line is cut off and its Enter lost. Anything longer runs from a file.
+const TYPED_MAX: usize = 400;
+
+impl Job {
+    /// The line to type into the new tab's shell. A prompt goes in a file first, so the line
+    /// stays short.
+    pub fn line(&self) -> Result<String, String> {
+        let (ext, body) = match &self.what {
+            What::Command(c) if c.len() <= TYPED_MAX => return Ok(c.clone()),
+            What::Command(c) => ("sh", c),
+            What::Prompt(p) => ("md", p),
+        };
+        let dir = crate::config::state_dir().join("jobs");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let slug: String = self.name.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+        let f = dir.join(format!("{slug}.{ext}"));
+        std::fs::write(&f, body).map_err(|e| format!("{}: {e}", crate::config::tilde(&f)))?;
+        let q = quote(&f.display().to_string());
+        Ok(match self.what {
+            What::Prompt(_) => format!("claude \"$(cat {q})\""),
+            What::Command(_) => format!("source {q}"),
+        })
+    }
 }
 
 pub fn path() -> PathBuf {
@@ -54,6 +89,8 @@ pub fn load() -> Result<Vec<Job>, String> {
 
 fn parse(s: &str) -> Result<Vec<Job>, String> {
     let f: File = toml::from_str(s).map_err(|e| format!("jobs.toml: {}", e.message()))?;
+    let starts: Vec<usize> =
+        s.lines().enumerate().filter(|(_, l)| l.trim_start().starts_with("[[job]]")).map(|(i, _)| i).collect();
     let mut jobs: Vec<Job> = Vec::new();
     for j in f.job {
         let bad = |m: String| format!("jobs.toml, job '{}': {m}", j.name);
@@ -61,30 +98,20 @@ fn parse(s: &str) -> Result<Vec<Job>, String> {
             return Err(bad("the name is used twice".into()));
         }
         let schedule = Cron::parse(&j.schedule).map_err(bad)?;
-        let cmd = match (j.prompt, j.command) {
-            (Some(p), None) => format!("claude {}", quote(p.trim())),
-            (None, Some(c)) => c.trim().replace('\n', " "),
+        let what = match (j.prompt, j.command) {
+            (Some(p), None) => What::Prompt(p.trim().to_string()),
+            (None, Some(c)) => What::Command(c.trim().to_string()),
             _ => return Err(bad("give it a prompt or a command (one of them)".into())),
         };
-        jobs.push(Job { schedule, dir: crate::config::expand(&j.dir), cmd, enabled: j.enabled, name: j.name });
+        let line = starts.get(jobs.len()).copied().unwrap_or(0);
+        jobs.push(Job { schedule, dir: crate::config::expand(&j.dir), what, enabled: j.enabled, name: j.name, line });
     }
     Ok(jobs)
 }
 
-/// `s` as one shell word, `$'…'` quoting so newlines survive being typed into the shell.
+/// `s` as one single-quoted shell word.
 fn quote(s: &str) -> String {
-    let mut q = String::from("$'");
-    for c in s.chars() {
-        match c {
-            '\\' => q.push_str("\\\\"),
-            '\'' => q.push_str("\\'"),
-            '\n' => q.push_str("\\n"),
-            '\t' => q.push_str("\\t"),
-            c => q.push(c),
-        }
-    }
-    q.push('\'');
-    q
+    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 /// A job's runs: when it last ran (or was first seen, so adding one doesn't run it at once) and
@@ -135,9 +162,11 @@ mod tests {
             "[[job]]\nname = \"check\"\nschedule = \"0 8 * * 1-5\"\ndir = \"/tmp\"\nprompt = \"\"\"\nIt's \\\\ fine\nok\n\"\"\"\n\n[[job]]\nname = \"b\"\nschedule = \"@hourly\"\ndir = \"/tmp\"\ncommand = \"make\"\nenabled = false\n",
         )
         .unwrap();
-        assert_eq!(j[0].cmd, "claude $'It\\'s \\\\ fine\\nok'");
+        assert!(matches!(&j[0].what, What::Prompt(p) if p == "It's \\ fine\nok"));
         assert!(j[0].enabled && !j[1].enabled);
-        assert_eq!(j[1].cmd, "make");
+        assert!(matches!(&j[1].what, What::Command(c) if c == "make"));
+        assert_eq!((j[0].line, j[1].line), (0, 9));
+        assert_eq!(quote("/a/it's"), r"'/a/it'\''s'");
         assert!(parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\n").is_err());
         assert!(parse("[[job]]\nname=\"x\"\nschedule=\"nope\"\ndir=\"/\"\ncommand=\"a\"\n").is_err());
         assert!(parse(&format!("{HEADER}{}", template("~/x", "new job"))).is_ok());

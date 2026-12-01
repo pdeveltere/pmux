@@ -143,6 +143,8 @@ pub struct App {
     pub jobs_error: Option<String>,
     /// When the next job is due (unix seconds).
     jobs_next: Option<i64>,
+    /// Last click on a job (its index, when), for double-click.
+    job_click: Option<(usize, Instant)>,
     jobs_watcher: watch::Watcher,
     /// Status bar panel button under the mouse.
     pub status_hover: Option<Panel>,
@@ -315,6 +317,7 @@ impl App {
             job_runs: crate::jobs::load_runs(),
             jobs_error: None,
             jobs_next: None,
+            job_click: None,
             jobs_watcher: watch::Watcher::new(tx.clone(), jobs::changed),
             status_hover: None,
             plus_hover: false,

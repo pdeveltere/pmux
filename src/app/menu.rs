@@ -129,7 +129,7 @@ impl App {
             Action::Delete(c) => self.request_close(c),
             Action::RunJob(name) => self.run_job(&name),
             Action::ShowPane(id) => self.show_pane(id),
-            Action::EditJobs => self.edit_jobs(),
+            Action::EditJobs(line) => self.edit_jobs(line),
             Action::NewJob(d) => self.new_job(&d),
             Action::Sep => {}
         }
