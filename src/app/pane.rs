@@ -383,6 +383,9 @@ impl App {
             if let Some(v) = self.views.get_mut(&p.view) {
                 v.remove(id);
             }
+            if p.editor.is_none() && p.search.is_none() && p.settings.is_none() {
+                self.job_pane_closed(id, &p.vt);
+            }
             if p.editor.is_some() {
                 self.editors_rewatch();
             }

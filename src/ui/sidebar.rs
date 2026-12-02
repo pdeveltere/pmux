@@ -204,7 +204,7 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
 }
 
 /// Jobs panel, on the right below the explorer: the scheduled jobs, with when they run
-/// next and their last run's state.
+/// next and their last run's state; an open job's past runs under it.
 pub(super) fn jobs(app: &App, p: &mut Painter) {
     let area = app.jobs_rect();
     if area.h <= 0.0 || area.w <= 0.0 {
@@ -260,6 +260,27 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
                 end = p.text_right(&next, end, r, 11.0, th().faint, false) - app.px(8.0);
                 let c = if j.enabled { th().text } else { th().muted };
                 p.text(&j.name, R { x: left, w: (end - left).max(0.0), ..r }, 13.0, c, false);
+            }
+            JobRow::Run(ji, k) => {
+                let Some(run) = app.job_past(*ji).get(*k) else { continue };
+                let pane = run.pane.filter(|id| app.panes.contains_key(id));
+                let bg = row_bg(false, pane.is_some() && pane == focused, hover);
+                if let Some(c) = bg {
+                    p.rect(r, c);
+                }
+                let mut end = t.right;
+                if let Some(st) = pane.and_then(|id| app.panes[&id].state()) {
+                    p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(th().sidebar));
+                    end -= dd + app.px(8.0);
+                } else if run.error.is_some() {
+                    end = p.text_right("failed", end, r, 11.0, th().behind, false) - app.px(8.0);
+                } else if pane.is_none() && run.log.is_none() {
+                    end = p.text_right("no log", end, r, 11.0, th().faint, false) - app.px(8.0);
+                }
+                let x = left + app.px(12.0);
+                let c = if hover || pane.is_some() { th().text } else { th().muted };
+                let label = crate::cron::when(run.at, now);
+                p.text(&label, R { x, w: (end - x).max(0.0), ..r }, 12.0, c, false);
             }
         }
     }

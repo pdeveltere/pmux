@@ -88,8 +88,7 @@ impl Job {
         };
         let dir = crate::config::state_dir().join("jobs");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let slug: String = self.name.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
-        let f = dir.join(format!("{slug}.{ext}"));
+        let f = dir.join(format!("{}.{ext}", slug(&self.name)));
         std::fs::write(&f, body).map_err(|e| format!("{}: {e}", crate::config::tilde(&f)))?;
         Ok(self.run(&quote(&f.display().to_string())))
     }
@@ -155,18 +154,74 @@ fn parse(s: &str) -> Result<Vec<Job>, String> {
     Ok(jobs)
 }
 
+/// Job `name` as a file name.
+fn slug(name: &str) -> String {
+    name.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect()
+}
+
 /// `s` as one single-quoted shell word.
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// A job's runs: when it last ran (or was first seen, so adding one doesn't run it at once) and
-/// the terminal it ran in.
-#[derive(Serialize, Deserialize, Clone, Copy, Default)]
+/// A job's runs: when it last ran (or was first seen, so adding one doesn't run it at once),
+/// the terminal it ran in, and its past runs.
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Run {
     pub last: i64,
     #[serde(default)]
     pub pane: Option<u32>,
+    /// Oldest first, at most `HISTORY`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past: Vec<Past>,
+}
+
+/// One run of a job.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+pub struct Past {
+    pub at: i64,
+    /// Its terminal, while it may still be open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<u32>,
+    /// What its terminal showed when it closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<PathBuf>,
+    /// Why it couldn't start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Runs kept per job; older ones and their logs are dropped.
+const HISTORY: usize = 50;
+
+impl Run {
+    /// Add a run, dropping the oldest (and its log) past `HISTORY`.
+    pub fn record(&mut self, p: Past) {
+        self.last = p.at;
+        self.pane = p.pane;
+        self.past.push(p);
+        let extra = self.past.len().saturating_sub(HISTORY);
+        for old in self.past.drain(..extra) {
+            if let Some(l) = old.log {
+                let _ = std::fs::remove_file(l);
+            }
+        }
+    }
+}
+
+/// Save what terminal `pane` of job `name`'s run showed, now that it closed: `text` goes to a log
+/// file next to the state. The run it belongs to, if any.
+pub fn closed(runs: &mut HashMap<String, Run>, pane: u32, text: &str) -> Option<String> {
+    let (name, past) = runs
+        .iter_mut()
+        .find_map(|(n, r)| Some((n, r.past.iter_mut().rev().find(|p| p.pane == Some(pane) && p.log.is_none())?)))?;
+    let dir = crate::config::state_dir().join("jobs/logs").join(slug(name));
+    let f = dir.join(format!("{}.log", past.at));
+    if std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&f, text)).is_ok() {
+        past.log = Some(f);
+    }
+    past.pane = None;
+    Some(name.clone())
 }
 
 fn state_path() -> PathBuf {
@@ -174,7 +229,13 @@ fn state_path() -> PathBuf {
 }
 
 pub fn load_runs() -> HashMap<String, Run> {
-    std::fs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let mut runs: HashMap<String, Run> =
+        std::fs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    // From before runs were kept: the last one starts the history.
+    for r in runs.values_mut().filter(|r| r.past.is_empty() && r.pane.is_some()) {
+        r.past.push(Past { at: r.last, pane: r.pane, ..Past::default() });
+    }
+    runs
 }
 
 pub fn save_runs(r: &HashMap<String, Run>) {
@@ -252,6 +313,12 @@ mod tests {
         assert!(
             parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\ncommand=\"a\"\nmodel=\"sonnet\"\n").is_err()
         );
+
+        let mut r = Run::default();
+        for at in 0..HISTORY as i64 + 2 {
+            r.record(Past { at, pane: Some(at as u32), ..Past::default() });
+        }
+        assert_eq!((r.past.len(), r.past[0].at, r.last, r.pane), (HISTORY, 2, HISTORY as i64 + 1, Some(51)));
 
         let t = "# top\n[[job]]\nname = \"a\" # keep\nschedule = \"@daily\"\ndir = \"/\"\ncommand = \"x\"\n";
         let off = set_enabled(t, "a", false).unwrap();

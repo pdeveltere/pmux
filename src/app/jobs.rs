@@ -3,7 +3,7 @@
 //! folder without taking you there; a run missed while pmux was closed happens when it opens.
 use super::{item, sep, Action, App, Ev, Tree, R};
 use crate::cron;
-use crate::jobs::{self, Job, Run};
+use crate::jobs::{self, Job, Past, Run};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 pub enum JobRow {
     /// Index into `App::jobs`.
     Job(usize),
+    /// A past run, listed under its open job: (index into `App::jobs`, into its runs' `past`).
+    Run(usize, usize),
     /// Why `jobs.toml` can't be used.
     Error(String),
     /// No jobs yet: a click opens `jobs.toml`.
@@ -42,7 +44,7 @@ impl App {
         let mut changed = false;
         for j in &self.jobs {
             if !self.job_runs.contains_key(&j.name) {
-                self.job_runs.insert(j.name.clone(), Run { last: now, pane: None });
+                self.job_runs.insert(j.name.clone(), Run { last: now, ..Run::default() });
                 changed = true;
             }
         }
@@ -109,7 +111,11 @@ impl App {
             Err(e) => self.say(format!("job {name}: {e}")),
         }
         // It counts as run even when it can't start, so a broken job doesn't retry in a loop.
-        self.job_runs.insert(name, Run { last: cron::now(), pane: started.ok() });
+        let (pane, error) = match started {
+            Ok(id) => (Some(id), None),
+            Err(e) => (None, Some(e)),
+        };
+        self.job_runs.entry(name).or_default().record(Past { at: cron::now(), pane, error, log: None });
         jobs::save_runs(&self.job_runs);
         self.jobs_next = self.jobs_due_next();
         self.dirty = true;
@@ -136,13 +142,35 @@ impl App {
         self.job_runs.get(name)?.pane.filter(|id| self.panes.contains_key(id))
     }
 
-    /// Panel rows: an error first, then the jobs, in file order.
+    /// A job's terminal closed: keep what it showed with the run.
+    pub(super) fn job_pane_closed(&mut self, id: u32, vt: &crate::term::Vt) {
+        if !self.job_runs.values().any(|r| r.past.iter().any(|p| p.pane == Some(id))) {
+            return;
+        }
+        if jobs::closed(&mut self.job_runs, id, &vt.transcript()).is_some() {
+            jobs::save_runs(&self.job_runs);
+            self.dirty = true;
+        }
+    }
+
+    /// Job `i`'s past runs, oldest first.
+    pub fn job_past(&self, i: usize) -> &[Past] {
+        self.jobs.get(i).and_then(|j| self.job_runs.get(&j.name)).map_or(&[], |r| &r.past)
+    }
+
+    /// Panel rows: an error first, then the jobs, in file order; an open job's runs under it,
+    /// newest first.
     pub fn job_rows(&self) -> Vec<JobRow> {
         let mut rows = Vec::new();
         if let Some(e) = &self.jobs_error {
             rows.push(JobRow::Error(e.clone()));
         }
-        rows.extend((0..self.jobs.len()).map(JobRow::Job));
+        for (i, j) in self.jobs.iter().enumerate() {
+            rows.push(JobRow::Job(i));
+            if self.jobs_open.contains(&j.name) {
+                rows.extend((0..self.job_past(i).len()).rev().map(|k| JobRow::Run(i, k)));
+            }
+        }
         if self.jobs.is_empty() && self.jobs_error.is_none() {
             rows.push(JobRow::Empty);
         }
@@ -193,11 +221,13 @@ impl App {
     /// The clickable jobs row at screen y.
     pub(super) fn job_row_at(&self, y: f32) -> Option<usize> {
         let rows = self.job_rows();
-        self.jobs_tree(rows.len()).index_at(y).filter(|&i| matches!(rows[i], JobRow::Job(_) | JobRow::Empty))
+        self.jobs_tree(rows.len())
+            .index_at(y)
+            .filter(|&i| matches!(rows[i], JobRow::Job(_) | JobRow::Run(..) | JobRow::Empty))
     }
 
-    /// Left click: a job shows its last run, a double click opens it in `jobs.toml`; the empty
-    /// panel opens `jobs.toml`.
+    /// Left click: a job shows or hides its runs, a double click opens it in `jobs.toml`; a run
+    /// shows its terminal, or what it showed when it closed; the empty panel opens `jobs.toml`.
     pub(super) fn jobs_click(&mut self, y: f32) {
         let rows = self.job_rows();
         match self.job_row_at(y).map(|i| rows[i].clone()) {
@@ -210,14 +240,14 @@ impl App {
                     return self.edit_jobs(Some(self.jobs[i].line));
                 }
                 let name = self.jobs[i].name.clone();
-                match self.job_pane(&name) {
-                    Some(id) => self.show_pane(id),
-                    None if self.job_runs.get(&name).is_some_and(|r| r.pane.is_some()) => {
-                        self.say(format!("{name}'s last run was closed"));
-                    }
-                    None => self.say(format!("{name} hasn't run yet (right-click: Run now)")),
+                if self.job_past(i).is_empty() && !self.jobs_open.contains(&name) {
+                    return self.say(format!("{name} hasn't run yet (right-click: Run now)"));
                 }
+                crate::util::toggle(&mut self.jobs_open, name);
+                self.jobs_top = self.jobs_tree(self.job_rows().len()).top;
+                self.dirty = true;
             }
+            Some(JobRow::Run(i, k)) => self.show_run(i, k),
             Some(JobRow::Empty) => self.edit_jobs(None),
             _ => {}
         }
@@ -235,10 +265,31 @@ impl App {
             }
             items.extend([sep(), item(if on { "Disable" } else { "Enable" }, Action::EnableJob(name, !on))]);
             items.extend([sep(), item("Edit job", Action::EditJobs(Some(self.jobs[i].line)))]);
+        } else if let Some(JobRow::Run(i, k)) = self.job_row_at(y).map(|i| rows[i].clone()) {
+            items.push(item("Show", Action::ShowRun(i, k)));
+            items.push(item("Run job now", Action::RunJob(self.jobs[i].name.clone())));
         } else {
             items.push(item("Edit jobs…", Action::EditJobs(None)));
         }
         self.show_menu(items, x, y);
+    }
+
+    /// Job `i`'s run `k`: its terminal while open, else its log, else why it didn't start.
+    pub(super) fn show_run(&mut self, i: usize, k: usize) {
+        let Some(p) = self.job_past(i).get(k).cloned() else { return };
+        let name = self.jobs[i].name.clone();
+        let when = cron::when(p.at, cron::now());
+        if let Some(id) = p.pane.filter(|id| self.panes.contains_key(id)) {
+            return self.show_pane(id);
+        }
+        match (p.error, p.log) {
+            (Some(e), _) => self.say(format!("{name} at {when} didn't start: {e}")),
+            (_, Some(log)) if log.exists() => {
+                let view = self.job_view(&self.jobs[i].dir);
+                self.open_file_at(&view, &log, None);
+            }
+            _ => self.say(format!("{name} at {when}: no log kept")),
+        }
     }
 
     /// Turn job `name` on or off in `jobs.toml`. Turned on, its next run counts from now, so
@@ -257,8 +308,7 @@ impl App {
             return self.say(format!("can't write {}: {e}", crate::config::tilde(&p)));
         }
         if on {
-            let pane = self.job_runs.get(name).and_then(|r| r.pane);
-            self.job_runs.insert(name.to_string(), Run { last: cron::now(), pane });
+            self.job_runs.entry(name.to_string()).or_default().last = cron::now();
             jobs::save_runs(&self.job_runs);
         }
         self.reload_jobs();
@@ -304,7 +354,14 @@ impl App {
     /// Open `jobs.toml` in an editor tab of the current view, at 0-based `line` (shown at the top).
     fn open_jobs_file(&mut self, p: &Path, line: Option<usize>) {
         let view = self.current.clone().or_else(|| self.roots.first().map(|w| w.path.clone()));
-        let Some(view) = view else { return };
+        if let Some(view) = view {
+            self.open_file_at(&view, p, line);
+        }
+    }
+
+    /// Open file `p` in an editor tab of `view` and go there, at 0-based `line` (shown at the top).
+    fn open_file_at(&mut self, view: &Path, p: &Path, line: Option<usize>) {
+        let view = view.to_path_buf();
         match self.open_file_in(&view, p) {
             Ok(id) => {
                 if self.current.as_ref() != Some(&view) {
@@ -317,7 +374,7 @@ impl App {
                     self.reveal_cursor();
                 }
             }
-            Err(e) => self.say(format!("can't open jobs.toml: {e}")),
+            Err(e) => self.say(format!("can't open {}: {e}", crate::util::file_name(p))),
         }
     }
 }

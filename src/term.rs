@@ -95,6 +95,33 @@ impl Vt {
         out
     }
 
+    /// Scrollback and screen as plain text, wrapped lines joined, trailing blank lines dropped.
+    pub fn transcript(&self) -> String {
+        let g = self.term.grid();
+        let (cols, screen) = (g.columns(), g.screen_lines() as i32);
+        let mut out = String::new();
+        for l in -(g.history_size() as i32)..screen {
+            let row = &g[Line(l)];
+            let mut line = String::new();
+            for c in 0..cols {
+                let cell = &row[Column(c)];
+                if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                    line.push(cell.c);
+                }
+            }
+            if row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+                out.push_str(&line);
+            } else {
+                out.push_str(line.trim_end());
+                out.push('\n');
+            }
+        }
+        let end = out.trim_end().len();
+        out.truncate(end);
+        out.push('\n');
+        out
+    }
+
     /// Clear screen and scrollback (Cmd+K).
     pub fn clear(&mut self) {
         self.feed(b"\x1b[H\x1b[2J\x1b[3J");

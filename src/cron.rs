@@ -156,7 +156,8 @@ pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-/// When `at` is, said briefly from `now`: "14:30" today, "tomorrow 08:00", "Mon 08:00" this week,
+/// When `at` is, said briefly from `now`: "14:30" today, "tomorrow 08:00" or "yesterday 08:00",
+/// "Mon 08:00" within a week,
 /// else "12 Mar 08:00".
 pub fn when(at: i64, now: i64) -> String {
     let (a, n) = (local(at), local(now));
@@ -165,7 +166,8 @@ pub fn when(at: i64, now: i64) -> String {
     match days {
         0 => hm,
         1 => format!("tomorrow {hm}"),
-        2..=6 => format!("{} {hm}", cap(DAYS[a.tm_wday as usize])),
+        -1 => format!("yesterday {hm}"),
+        -6..=-2 | 2..=6 => format!("{} {hm}", cap(DAYS[a.tm_wday as usize])),
         _ => format!("{} {} {hm}", a.tm_mday, cap(MONTHS[a.tm_mon as usize])),
     }
 }
@@ -237,5 +239,7 @@ mod tests {
         assert_eq!(when(at(2026, 12, 2, 8, 0), n), "tomorrow 08:00");
         assert_eq!(when(at(2026, 12, 4, 8, 0), n), "Fri 08:00");
         assert_eq!(when(at(2027, 1, 1, 6, 30), n), "1 Jan 06:30");
+        assert_eq!(when(at(2026, 11, 30, 8, 0), n), "yesterday 08:00");
+        assert_eq!(when(at(2026, 11, 27, 8, 0), n), "Fri 08:00");
     }
 }

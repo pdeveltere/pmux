@@ -272,6 +272,8 @@ pub enum Action {
     EnableJob(String, bool),
     /// Show this pane (a job's last run).
     ShowPane(u32),
+    /// Show a job's past run: (index into `App::jobs`, into its runs).
+    ShowRun(usize, usize),
     /// Open `~/.pmux/jobs.toml` (at this 0-based line).
     EditJobs(Option<usize>),
     /// Add a job for this folder to `jobs.toml`.
