@@ -18,9 +18,11 @@ struct JobCfg {
     name: String,
     schedule: String,
     dir: String,
-    /// Asked of Claude Code: `claude '<prompt>'`.
+    /// Asked of the agent: `claude '<prompt>'`.
     prompt: Option<String>,
-    /// Claude model for the prompt (`claude --model <model>`), e.g. `sonnet`.
+    /// Agent the prompt is asked of: `claude` (default), `codex` or `opencode`.
+    agent: Option<String>,
+    /// Model for the prompt (`<agent> --model <model>`), e.g. `sonnet`. Not for opencode.
     model: Option<String>,
     /// Or any shell command.
     command: Option<String>,
@@ -42,9 +44,27 @@ pub struct Job {
     pub line: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Agent {
+    Claude,
+    Codex,
+    Opencode,
+}
+
+impl Agent {
+    fn parse(s: &str) -> Option<Agent> {
+        match s {
+            "claude" => Some(Agent::Claude),
+            "codex" => Some(Agent::Codex),
+            "opencode" => Some(Agent::Opencode),
+            _ => None,
+        }
+    }
+}
+
 pub enum What {
-    /// Asked of Claude Code, with the model to use (Claude Code's default when `None`).
-    Prompt(String, Option<String>),
+    /// Asked of an agent, with the model to use (the agent's default when `None`).
+    Prompt(String, Agent, Option<String>),
     /// A shell command.
     Command(String),
 }
@@ -61,19 +81,27 @@ impl Job {
         let (ext, body) = match &self.what {
             What::Command(c) if c.len() <= TYPED_MAX => return Ok(c.clone()),
             What::Command(c) => ("sh", c),
-            What::Prompt(p, _) => ("md", p),
+            What::Prompt(p, ..) => ("md", p),
         };
         let dir = crate::config::state_dir().join("jobs");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let slug: String = self.name.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
         let f = dir.join(format!("{slug}.{ext}"));
         std::fs::write(&f, body).map_err(|e| format!("{}: {e}", crate::config::tilde(&f)))?;
-        let q = quote(&f.display().to_string());
-        Ok(match &self.what {
-            What::Prompt(_, None) => format!("claude \"$(cat {q})\""),
-            What::Prompt(_, Some(m)) => format!("claude --model {} \"$(cat {q})\"", quote(m)),
+        Ok(self.run(&quote(&f.display().to_string())))
+    }
+
+    /// The line that runs the job from file `q` (shell-quoted).
+    fn run(&self, q: &str) -> String {
+        match &self.what {
+            What::Prompt(_, Agent::Opencode, _) => format!("opencode --prompt \"$(cat {q})\""),
+            What::Prompt(_, a, m) => {
+                let bin = if *a == Agent::Codex { "codex" } else { "claude" };
+                let model = m.as_ref().map(|m| format!(" --model {}", quote(m))).unwrap_or_default();
+                format!("{bin}{model} \"$(cat {q})\"")
+            }
             What::Command(_) => format!("source {q}"),
-        })
+        }
     }
 }
 
@@ -101,9 +129,18 @@ fn parse(s: &str) -> Result<Vec<Job>, String> {
             return Err(bad("the name is used twice".into()));
         }
         let schedule = Cron::parse(&j.schedule).map_err(bad)?;
+        let agent = match &j.agent {
+            None => Agent::Claude,
+            Some(a) => Agent::parse(a).ok_or_else(|| bad(format!("agent '{a}': use claude, codex or opencode")))?,
+        };
         let what = match (j.prompt, j.command) {
-            (Some(p), None) => What::Prompt(p.trim().to_string(), j.model),
-            (None, Some(_)) if j.model.is_some() => return Err(bad("model is for a prompt, not a command".into())),
+            (Some(_), None) if agent == Agent::Opencode && j.model.is_some() => {
+                return Err(bad("opencode takes no model: set it in opencode's config".into()));
+            }
+            (Some(p), None) => What::Prompt(p.trim().to_string(), agent, j.model),
+            (None, Some(_)) if j.model.is_some() || j.agent.is_some() => {
+                return Err(bad("agent and model are for a prompt, not a command".into()));
+            }
             (None, Some(c)) => What::Command(c.trim().to_string()),
             _ => return Err(bad("give it a prompt or a command (one of them)".into())),
         };
@@ -167,7 +204,7 @@ pub fn set_enabled(text: &str, name: &str, on: bool) -> Result<String, String> {
 /// A job for `dir` to fill in, appended to `jobs.toml` by "New job here…".
 pub fn template(dir: &str, name: &str) -> String {
     format!(
-        "\n[[job]]\nname = \"{name}\"\n# minute hour day month weekday (local time): 08:00 on weekdays\nschedule = \"0 8 * * 1-5\"\ndir = \"{dir}\"\nprompt = \"\"\"\nDescribe the task for Claude here.\n\"\"\"\n# model = \"sonnet\"  # Claude model for the prompt (default: Claude Code's)\n# Or instead of a prompt, any shell command:\n# command = \"make check\"\n# enabled = false  # keep it, but don't run it\n"
+        "\n[[job]]\nname = \"{name}\"\n# minute hour day month weekday (local time): 08:00 on weekdays\nschedule = \"0 8 * * 1-5\"\ndir = \"{dir}\"\nprompt = \"\"\"\nDescribe the task for the agent here.\n\"\"\"\n# agent = \"codex\"  # claude (default), codex or opencode\n# model = \"sonnet\"  # model for the prompt (default: the agent's; not for opencode)\n# Or instead of a prompt, any shell command:\n# command = \"make check\"\n# enabled = false  # keep it, but don't run it\n"
     )
 }
 
@@ -184,7 +221,7 @@ mod tests {
             "[[job]]\nname = \"check\"\nschedule = \"0 8 * * 1-5\"\ndir = \"/tmp\"\nprompt = \"\"\"\nIt's \\\\ fine\nok\n\"\"\"\n\n[[job]]\nname = \"b\"\nschedule = \"@hourly\"\ndir = \"/tmp\"\ncommand = \"make\"\nenabled = false\n",
         )
         .unwrap();
-        assert!(matches!(&j[0].what, What::Prompt(p, None) if p == "It's \\ fine\nok"));
+        assert!(matches!(&j[0].what, What::Prompt(p, Agent::Claude, None) if p == "It's \\ fine\nok"));
         assert!(j[0].enabled && !j[1].enabled);
         assert!(matches!(&j[1].what, What::Command(c) if c == "make"));
         assert_eq!((j[0].line, j[1].line), (0, 9));
@@ -192,9 +229,21 @@ mod tests {
         assert!(parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\n").is_err());
         assert!(parse("[[job]]\nname=\"x\"\nschedule=\"nope\"\ndir=\"/\"\ncommand=\"a\"\n").is_err());
         assert!(parse(&format!("{HEADER}{}", template("~/x", "new job"))).is_ok());
-        let m = parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\nprompt=\"hi\"\nmodel=\"sonnet\"\n").unwrap();
-        assert!(matches!(&m[0].what, What::Prompt(_, Some(s)) if s == "sonnet"));
-        assert!(parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\ncommand=\"a\"\nmodel=\"sonnet\"\n").is_err());
+        let m =
+            parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\nprompt=\"hi\"\nmodel=\"sonnet\"\n").unwrap();
+        assert!(matches!(&m[0].what, What::Prompt(_, Agent::Claude, Some(s)) if s == "sonnet"));
+        let job = |extra: &str| parse(&format!("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\n{extra}"));
+        let c = job("prompt=\"hi\"\nagent=\"codex\"\nmodel=\"gpt-5\"\n").unwrap();
+        assert!(matches!(&c[0].what, What::Prompt(_, Agent::Codex, Some(m)) if m == "gpt-5"));
+        assert!(c[0].run("'f'") == "codex --model 'gpt-5' \"$(cat 'f')\"");
+        let o = job("prompt=\"hi\"\nagent=\"opencode\"\n").unwrap();
+        assert!(o[0].run("'f'") == "opencode --prompt \"$(cat 'f')\"");
+        assert!(job("prompt=\"hi\"\nagent=\"opencode\"\nmodel=\"x\"\n").is_err());
+        assert!(job("prompt=\"hi\"\nagent=\"gemini\"\n").is_err());
+        assert!(job("command=\"a\"\nagent=\"codex\"\n").is_err());
+        assert!(
+            parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\ncommand=\"a\"\nmodel=\"sonnet\"\n").is_err()
+        );
 
         let t = "# top\n[[job]]\nname = \"a\" # keep\nschedule = \"@daily\"\ndir = \"/\"\ncommand = \"x\"\n";
         let off = set_enabled(t, "a", false).unwrap();
