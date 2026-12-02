@@ -100,7 +100,7 @@ pub enum Ev {
     OpenSettings,
     /// A notification about this pane was clicked: show it.
     ShowPane(u32),
-    /// `~/.pmux/jobs.toml` changed.
+    /// A file in `~/.pmux/jobs/` changed.
     Jobs,
 }
 
@@ -142,7 +142,7 @@ pub struct App {
     jobs_top: usize,
     /// Share of the right column's height the jobs panel takes when the explorer is shown too.
     pub jobs_share: f32,
-    /// Scheduled jobs (`jobs.toml`), when each last ran, and why the file can't be used.
+    /// Scheduled jobs (`~/.pmux/jobs/`), when each last ran, and why a job file can't be used.
     pub jobs: Vec<crate::jobs::Job>,
     pub job_runs: HashMap<String, crate::jobs::Run>,
     pub jobs_error: Option<String>,

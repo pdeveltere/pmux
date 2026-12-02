@@ -1,5 +1,5 @@
-//! Jobs panel (on the right, below the file explorer): scheduled jobs from
-//! `~/.pmux/jobs.toml`, in file order. A job whose time has come runs in a new tab of its
+//! Jobs panel (on the right, below the file explorer): scheduled jobs, one file each in
+//! `~/.pmux/jobs/`, by file name. A job whose time has come runs in a new tab of its
 //! folder without taking you there; a run missed while pmux was closed happens when it opens.
 use super::{item, sep, Action, App, Ev, Tree, R};
 use crate::cron;
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 /// Longest sleep between schedule checks while jobs are waiting. The wait is measured on a clock
 /// that stops while the Mac sleeps, so a job due during sleep runs at most this long after wake.
 const RECHECK: Duration = Duration::from_secs(300);
-/// Two clicks on a job this close together open it in `jobs.toml`.
+/// Two clicks on a job this close together open its file.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// A row of the jobs panel.
@@ -20,14 +20,14 @@ pub enum JobRow {
     Job(usize),
     /// A past run, listed under its open job: (index into `App::jobs`, into its runs' `past`).
     Run(usize, usize),
-    /// Why `jobs.toml` can't be used.
+    /// Why a job file can't be used.
     Error(String),
-    /// No jobs yet: a click opens `jobs.toml`.
+    /// No jobs yet: a click makes one.
     Empty,
 }
 
 impl App {
-    /// (Re)read `jobs.toml`. A broken file keeps the jobs from before and says what's wrong.
+    /// (Re)read the job files. A broken one keeps the jobs from before and says what's wrong.
     pub(super) fn reload_jobs(&mut self) {
         match jobs::load() {
             Ok(j) => {
@@ -51,8 +51,11 @@ impl App {
         if changed {
             jobs::save_runs(&self.job_runs);
         }
-        let p = jobs::path();
-        self.jobs_watcher.set(vec![p.clone(), p.parent().map(Path::to_path_buf).unwrap_or(p)]);
+        // The folder sees files come and go (and editors that save by replacing); each file, writes to it.
+        let d = jobs::dir();
+        let mut watch = vec![d.clone(), d.parent().map(Path::to_path_buf).unwrap_or_else(|| d.clone())];
+        watch.extend(self.jobs.iter().map(|j| j.file.clone()));
+        self.jobs_watcher.set(watch);
         self.jobs_next = self.jobs_due_next();
         self.dirty = true;
     }
@@ -226,8 +229,8 @@ impl App {
             .filter(|&i| matches!(rows[i], JobRow::Job(_) | JobRow::Run(..) | JobRow::Empty))
     }
 
-    /// Left click: a job shows or hides its runs, a double click opens it in `jobs.toml`; a run
-    /// shows its terminal, or what it showed when it closed; the empty panel opens `jobs.toml`.
+    /// Left click: a job shows or hides its runs, a double click opens its file; a run shows its
+    /// terminal, or what it showed when it closed; the empty panel makes a job.
     pub(super) fn jobs_click(&mut self, y: f32) {
         let rows = self.job_rows();
         match self.job_row_at(y).map(|i| rows[i].clone()) {
@@ -237,7 +240,8 @@ impl App {
                 self.job_click = Some((i, now));
                 if double {
                     self.job_click = None;
-                    return self.edit_jobs(Some(self.jobs[i].line));
+                    let f = self.jobs[i].file.clone();
+                    return self.open_jobs_file(&f);
                 }
                 let name = self.jobs[i].name.clone();
                 if self.job_past(i).is_empty() && !self.jobs_open.contains(&name) {
@@ -248,7 +252,7 @@ impl App {
                 self.dirty = true;
             }
             Some(JobRow::Run(i, k)) => self.show_run(i, k),
-            Some(JobRow::Empty) => self.edit_jobs(None),
+            Some(JobRow::Empty) => self.new_job(&self.here()),
             _ => {}
         }
     }
@@ -264,12 +268,12 @@ impl App {
                 items.push(item("Show last run", Action::ShowPane(id)));
             }
             items.extend([sep(), item(if on { "Disable" } else { "Enable" }, Action::EnableJob(name, !on))]);
-            items.extend([sep(), item("Edit job", Action::EditJobs(Some(self.jobs[i].line)))]);
+            items.extend([sep(), item("Edit job", Action::EditJob(self.jobs[i].file.clone()))]);
         } else if let Some(JobRow::Run(i, k)) = self.job_row_at(y).map(|i| rows[i].clone()) {
             items.push(item("Show", Action::ShowRun(i, k)));
             items.push(item("Run job now", Action::RunJob(self.jobs[i].name.clone())));
         } else {
-            items.push(item("Edit jobs…", Action::EditJobs(None)));
+            items.push(item("New job…", Action::NewJob(self.here())));
         }
         self.show_menu(items, x, y);
     }
@@ -286,23 +290,23 @@ impl App {
             (Some(e), _) => self.say(format!("{name} at {when} didn't start: {e}")),
             (_, Some(log)) if log.exists() => {
                 let view = self.job_view(&self.jobs[i].dir);
-                self.open_file_at(&view, &log, None);
+                self.open_file_at(&view, &log);
             }
             _ => self.say(format!("{name} at {when}: no log kept")),
         }
     }
 
-    /// Turn job `name` on or off in `jobs.toml`. Turned on, its next run counts from now, so
-    /// the times it missed while off don't run it at once.
+    /// Turn job `name` on or off in its file. Turned on, its next run counts from now, so the
+    /// times it missed while off don't run it at once.
     pub(super) fn enable_job(&mut self, name: &str, on: bool) {
-        let p = jobs::path();
+        let Some(p) = self.jobs.iter().find(|j| j.name == name).map(|j| j.file.clone()) else { return };
         let text = match std::fs::read_to_string(&p) {
             Ok(t) => t,
             Err(e) => return self.say(format!("can't read {}: {e}", crate::config::tilde(&p))),
         };
-        let new = match jobs::set_enabled(&text, name, on) {
+        let new = match jobs::set_enabled(&text, on) {
             Ok(n) => n,
-            Err(e) => return self.say(e),
+            Err(e) => return self.say(format!("{}: {e}", crate::config::tilde(&p))),
         };
         if let Err(e) = std::fs::write(&p, new) {
             return self.say(format!("can't write {}: {e}", crate::config::tilde(&p)));
@@ -315,64 +319,45 @@ impl App {
         self.say(format!("job {name} {}", if on { "on" } else { "off" }));
     }
 
-    /// Open `jobs.toml` in an editor tab, at 0-based `line` (made with a short explanation if
-    /// there isn't one).
-    pub(super) fn edit_jobs(&mut self, line: Option<usize>) {
-        let p = jobs::path();
-        if !p.exists() {
-            if let Some(d) = p.parent() {
-                let _ = std::fs::create_dir_all(d);
-            }
-            if let Err(e) = std::fs::write(&p, jobs::HEADER) {
-                return self.say(format!("can't make {}: {e}", crate::config::tilde(&p)));
-            }
-        }
-        self.open_jobs_file(&p, line);
+    /// The folder a job made from the panel is for: the one you're looking at.
+    fn here(&self) -> PathBuf {
+        self.current.clone().or_else(|| self.roots.first().map(|w| w.path.clone())).unwrap_or_else(crate::config::home)
     }
 
-    /// "New job here…": a job for `dir` to fill in, added to `jobs.toml`.
+    /// "New job…": a file for a job in `dir` to fill in, named after the folder.
     pub(super) fn new_job(&mut self, dir: &Path) {
-        let p = jobs::path();
         let base = format!("{} job", crate::util::file_name(dir));
         let name = (1..)
             .map(|i| if i == 1 { base.clone() } else { format!("{base} {i}") })
-            .find(|n| !self.jobs.iter().any(|j| &j.name == n))
+            .find(|n| !jobs::file(n).exists())
             .expect("a free name");
-        let mut text = std::fs::read_to_string(&p).unwrap_or_else(|_| jobs::HEADER.to_string());
-        text.push_str(&jobs::template(&crate::config::tilde(dir), &name));
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        if let Err(e) = std::fs::write(&p, &text) {
+        let p = jobs::file(&name);
+        if let Err(e) = std::fs::create_dir_all(jobs::dir())
+            .and_then(|()| std::fs::write(&p, jobs::template(&crate::config::tilde(dir))))
+        {
             return self.say(format!("can't write {}: {e}", crate::config::tilde(&p)));
         }
-        let line = text.lines().count().saturating_sub(jobs::template("", "").lines().count() - 1);
-        self.open_jobs_file(&p, Some(line));
-        self.say(format!("added {name}: fill in its prompt and schedule, then save"));
+        self.open_jobs_file(&p);
+        self.say(format!("added {name}: fill in its prompt and schedule, then save (rename the file to rename it)"));
     }
 
-    /// Open `jobs.toml` in an editor tab of the current view, at 0-based `line` (shown at the top).
-    fn open_jobs_file(&mut self, p: &Path, line: Option<usize>) {
+    /// Open a job's file in an editor tab of the current view.
+    pub(super) fn open_jobs_file(&mut self, p: &Path) {
         let view = self.current.clone().or_else(|| self.roots.first().map(|w| w.path.clone()));
         if let Some(view) = view {
-            self.open_file_at(&view, p, line);
+            self.open_file_at(&view, p);
         }
     }
 
-    /// Open file `p` in an editor tab of `view` and go there, at 0-based `line` (shown at the top).
-    fn open_file_at(&mut self, view: &Path, p: &Path, line: Option<usize>) {
+    /// Open file `p` in an editor tab of `view` and go there.
+    fn open_file_at(&mut self, view: &Path, p: &Path) {
         let view = view.to_path_buf();
         match self.open_file_in(&view, p) {
-            Ok(id) => {
+            Ok(_) => {
                 if self.current.as_ref() != Some(&view) {
                     self.open_view(view);
                 }
                 self.focus_panes();
-                if let (Some(l), Some(ed)) = (line, self.panes.get_mut(&id).and_then(|p| p.editor.as_mut())) {
-                    ed.set_cursor(crate::editor::Pos::new(l, 0), false);
-                    ed.top = l;
-                    self.reveal_cursor();
-                }
             }
             Err(e) => self.say(format!("can't open {}: {e}", crate::util::file_name(p))),
         }

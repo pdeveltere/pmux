@@ -130,7 +130,7 @@ impl App {
             Action::RunJob(name) => self.run_job(&name),
             Action::EnableJob(name, on) => self.enable_job(&name, on),
             Action::ShowPane(id) => self.show_pane(id),
-            Action::EditJobs(line) => self.edit_jobs(line),
+            Action::EditJob(f) => self.open_jobs_file(&f),
             Action::ShowRun(i, k) => self.show_run(i, k),
             Action::NewJob(d) => self.new_job(&d),
             Action::Sep => {}

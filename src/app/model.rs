@@ -274,9 +274,9 @@ pub enum Action {
     ShowPane(u32),
     /// Show a job's past run: (index into `App::jobs`, into its runs).
     ShowRun(usize, usize),
-    /// Open `~/.pmux/jobs.toml` (at this 0-based line).
-    EditJobs(Option<usize>),
-    /// Add a job for this folder to `jobs.toml`.
+    /// Open this job file.
+    EditJob(PathBuf),
+    /// Make a job file for this folder.
     NewJob(PathBuf),
     Sep,
 }
