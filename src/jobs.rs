@@ -20,9 +20,10 @@ struct JobCfg {
     dir: String,
     /// Asked of the agent: `claude '<prompt>'`.
     prompt: Option<String>,
-    /// Agent the prompt is asked of: `claude` (default), `codex` or `opencode`.
+    /// Agent the prompt is asked of: `claude` (default), `codex`, `opencode`, or any command that
+    /// takes the prompt as its last argument.
     agent: Option<String>,
-    /// Model for the prompt (`<agent> --model <model>`), e.g. `sonnet`. Not for opencode.
+    /// Model for the prompt (`<agent> --model <model>`), e.g. `sonnet`. Only for claude and codex.
     model: Option<String>,
     /// Or any shell command.
     command: Option<String>,
@@ -44,20 +45,22 @@ pub struct Job {
     pub line: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Agent {
     Claude,
     Codex,
     Opencode,
+    /// Any other command, run with the prompt as its last argument.
+    Other(String),
 }
 
 impl Agent {
-    fn parse(s: &str) -> Option<Agent> {
-        match s {
-            "claude" => Some(Agent::Claude),
-            "codex" => Some(Agent::Codex),
-            "opencode" => Some(Agent::Opencode),
-            _ => None,
+    fn parse(s: &str) -> Agent {
+        match s.trim() {
+            "claude" => Agent::Claude,
+            "codex" => Agent::Codex,
+            "opencode" => Agent::Opencode,
+            c => Agent::Other(c.to_string()),
         }
     }
 }
@@ -95,6 +98,7 @@ impl Job {
     fn run(&self, q: &str) -> String {
         match &self.what {
             What::Prompt(_, Agent::Opencode, _) => format!("opencode --prompt \"$(cat {q})\""),
+            What::Prompt(_, Agent::Other(c), _) => format!("{c} \"$(cat {q})\""),
             What::Prompt(_, a, m) => {
                 let bin = if *a == Agent::Codex { "codex" } else { "claude" };
                 let model = m.as_ref().map(|m| format!(" --model {}", quote(m))).unwrap_or_default();
@@ -129,13 +133,14 @@ fn parse(s: &str) -> Result<Vec<Job>, String> {
             return Err(bad("the name is used twice".into()));
         }
         let schedule = Cron::parse(&j.schedule).map_err(bad)?;
-        let agent = match &j.agent {
-            None => Agent::Claude,
-            Some(a) => Agent::parse(a).ok_or_else(|| bad(format!("agent '{a}': use claude, codex or opencode")))?,
-        };
+        let agent = j.agent.as_deref().map_or(Agent::Claude, Agent::parse);
         let what = match (j.prompt, j.command) {
+            (Some(_), None) if agent == Agent::Other(String::new()) => return Err(bad("agent is empty".into())),
             (Some(_), None) if agent == Agent::Opencode && j.model.is_some() => {
                 return Err(bad("opencode takes no model: set it in opencode's config".into()));
+            }
+            (Some(_), None) if matches!(agent, Agent::Other(_)) && j.model.is_some() => {
+                return Err(bad("model is for claude and codex: put it in the agent's command".into()));
             }
             (Some(p), None) => What::Prompt(p.trim().to_string(), agent, j.model),
             (None, Some(_)) if j.model.is_some() || j.agent.is_some() => {
@@ -204,7 +209,7 @@ pub fn set_enabled(text: &str, name: &str, on: bool) -> Result<String, String> {
 /// A job for `dir` to fill in, appended to `jobs.toml` by "New job here…".
 pub fn template(dir: &str, name: &str) -> String {
     format!(
-        "\n[[job]]\nname = \"{name}\"\n# minute hour day month weekday (local time): 08:00 on weekdays\nschedule = \"0 8 * * 1-5\"\ndir = \"{dir}\"\nprompt = \"\"\"\nDescribe the task for the agent here.\n\"\"\"\n# agent = \"codex\"  # claude (default), codex or opencode\n# model = \"sonnet\"  # model for the prompt (default: the agent's; not for opencode)\n# Or instead of a prompt, any shell command:\n# command = \"make check\"\n# enabled = false  # keep it, but don't run it\n"
+        "\n[[job]]\nname = \"{name}\"\n# minute hour day month weekday (local time): 08:00 on weekdays\nschedule = \"0 8 * * 1-5\"\ndir = \"{dir}\"\nprompt = \"\"\"\nDescribe the task for the agent here.\n\"\"\"\n# agent = \"codex\"  # claude (default), codex, opencode, or any command taking the prompt last\n# model = \"sonnet\"  # model for the prompt (default: the agent's; claude and codex only)\n# Or instead of a prompt, any shell command:\n# command = \"make check\"\n# enabled = false  # keep it, but don't run it\n"
     )
 }
 
@@ -239,7 +244,10 @@ mod tests {
         let o = job("prompt=\"hi\"\nagent=\"opencode\"\n").unwrap();
         assert!(o[0].run("'f'") == "opencode --prompt \"$(cat 'f')\"");
         assert!(job("prompt=\"hi\"\nagent=\"opencode\"\nmodel=\"x\"\n").is_err());
-        assert!(job("prompt=\"hi\"\nagent=\"gemini\"\n").is_err());
+        let g = job("prompt=\"hi\"\nagent=\"gemini -m flash\"\n").unwrap();
+        assert!(g[0].run("'f'") == "gemini -m flash \"$(cat 'f')\"");
+        assert!(job("prompt=\"hi\"\nagent=\"gemini\"\nmodel=\"flash\"\n").is_err());
+        assert!(job("prompt=\"hi\"\nagent=\" \"\n").is_err());
         assert!(job("command=\"a\"\nagent=\"codex\"\n").is_err());
         assert!(
             parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\ncommand=\"a\"\nmodel=\"sonnet\"\n").is_err()
