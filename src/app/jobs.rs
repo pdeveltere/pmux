@@ -1,5 +1,5 @@
 //! Jobs panel (on the right, below the file explorer): scheduled jobs from
-//! `~/.pmux/jobs.toml`, grouped by project. A job whose time has come runs in a new tab of its
+//! `~/.pmux/jobs.toml`, in file order. A job whose time has come runs in a new tab of its
 //! folder without taking you there; a run missed while pmux was closed happens when it opens.
 use super::{item, sep, Action, App, Ev, Tree, R};
 use crate::cron;
@@ -16,15 +16,12 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// A row of the jobs panel.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum JobRow {
-    /// A project (where the jobs under it run).
-    Header(String),
     /// Index into `App::jobs`.
     Job(usize),
     /// Why `jobs.toml` can't be used.
     Error(String),
     /// No jobs yet: a click opens `jobs.toml`.
     Empty,
-    Gap,
 }
 
 impl App {
@@ -139,27 +136,13 @@ impl App {
         self.job_runs.get(name)?.pane.filter(|id| self.panes.contains_key(id))
     }
 
-    /// Panel rows: an error first, then each project's jobs, in file order.
+    /// Panel rows: an error first, then the jobs, in file order.
     pub fn job_rows(&self) -> Vec<JobRow> {
         let mut rows = Vec::new();
         if let Some(e) = &self.jobs_error {
             rows.push(JobRow::Error(e.clone()));
         }
-        let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
-        for (i, j) in self.jobs.iter().enumerate() {
-            let place = self.place(&self.job_view(&j.dir));
-            match groups.iter_mut().find(|g| g.0 == place) {
-                Some(g) => g.1.push(i),
-                None => groups.push((place, vec![i])),
-            }
-        }
-        for (place, ids) in groups {
-            if !rows.is_empty() {
-                rows.push(JobRow::Gap);
-            }
-            rows.push(JobRow::Header(place));
-            rows.extend(ids.into_iter().map(JobRow::Job));
-        }
+        rows.extend((0..self.jobs.len()).map(JobRow::Job));
         if self.jobs.is_empty() && self.jobs_error.is_none() {
             rows.push(JobRow::Empty);
         }

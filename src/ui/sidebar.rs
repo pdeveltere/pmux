@@ -203,7 +203,7 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
     }
 }
 
-/// Jobs panel, on the right below the explorer: each project's scheduled jobs, with when they run
+/// Jobs panel, on the right below the explorer: the scheduled jobs, with when they run
 /// next and their last run's state.
 pub(super) fn jobs(app: &App, p: &mut Painter) {
     let area = app.jobs_rect();
@@ -229,10 +229,6 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
         let left = r.x + app.px(12.0);
         let hover = app.jobs_hover == Some(i);
         match &rows[i] {
-            JobRow::Gap => {}
-            JobRow::Header(place) => {
-                p.text(place, R { x: left, w: t.right - left, ..r }, 11.5, th().muted, true);
-            }
             JobRow::Error(e) => {
                 p.text(e, R { x: left, w: t.right - left, ..r }, 12.0, th().behind, false);
             }
