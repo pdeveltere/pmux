@@ -229,11 +229,8 @@ impl App {
 
     // ---- geometry ----
 
-    /// The panel minus its left border.
     pub(super) fn jobs_content(&self) -> R {
-        let r = self.jobs_rect();
-        let line = if r.w > 0.0 { self.hairline() } else { 0.0 };
-        R { x: r.x + line, w: (r.w - line).max(0.0), ..r }
+        self.panel_content(super::Panel::Jobs)
     }
 
     pub fn jobs_header(&self) -> R {
@@ -251,21 +248,6 @@ impl App {
     pub fn jobs_result_icon(&self, t: &TreeRow) -> R {
         let w = self.px(LINK_PT);
         R { x: t.right - w, w, ..t.bg }
-    }
-
-    /// Is (x, y) on the line between the explorer and the jobs panel?
-    pub(super) fn jobs_edge_at(&self, x: f32, y: f32) -> bool {
-        let (a, f) = (self.jobs_rect(), self.files_rect());
-        a.h > 0.0 && f.h > 0.0 && x >= a.x && x < a.x + a.w && (y - a.y).abs() <= self.px(3.0)
-    }
-
-    /// Drag the panel's top edge to screen y.
-    pub(super) fn resize_jobs(&mut self, y: f32) {
-        let c = self.right_rect();
-        if c.h > 0.0 {
-            self.jobs_share = ((c.y + c.h - y) / c.h).clamp(0.0, 1.0);
-            self.jobs_top = self.jobs_tree(self.job_rows().len()).top;
-        }
     }
 
     pub(super) fn jobs_scroll(&mut self, n: i32) {

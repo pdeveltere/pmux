@@ -21,7 +21,7 @@ use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
 use overlay::{finder, link_tooltip, menu, status};
 use panes::{panes, tabs};
-use sidebar::{files, jobs, sidebar};
+use sidebar::{agents, files, jobs, sidebar};
 
 use crate::theme::{rgb, Theme, C};
 
@@ -246,9 +246,8 @@ pub fn frame(app: &App, fonts: &mut Fonts, bufs: &mut FrameBufs) {
     bufs.insts.clear();
     bufs.animating = false;
     let mut p = Painter { out: &mut bufs.insts, fonts, cells: &mut bufs.cells, animating: &mut bufs.animating };
-    if app.show_sidebar {
-        sidebar(app, &mut p);
-    }
+    sidebar(app, &mut p);
+    agents(app, &mut p);
     panes(app, &mut p);
     tabs(app, &mut p);
     files(app, &mut p);
@@ -259,11 +258,21 @@ pub fn frame(app: &App, fonts: &mut Fonts, bufs: &mut FrameBufs) {
     link_tooltip(app, &mut p);
 }
 
-/// Panel background and its border on the side facing the panes.
-fn panel(app: &App, p: &mut Painter, r: R, border_right: bool) {
+/// A docked panel's background, its border on the side facing the panes, and the line above it
+/// when it's stacked under another. False when it isn't on screen.
+fn dock_panel(app: &App, p: &mut Painter, panel: Panel) -> bool {
+    let (r, c) = (app.panel_rect(panel), app.panel_content(panel));
+    if r.w <= 0.0 || r.h <= 0.0 {
+        return false;
+    }
     let line = app.hairline();
     p.rect(r, th().sidebar);
-    p.rect(R { x: if border_right { r.x + r.w - line } else { r.x }, w: line, ..r }, th().border);
+    let right = app.side_of(panel) == crate::app::Side::Right;
+    p.rect(R { x: if right { r.x } else { r.x + r.w - line }, w: line, ..r }, th().border);
+    if c.y > r.y {
+        p.rect(R { h: line, ..r }, th().border);
+    }
+    true
 }
 
 /// Panel title header: a raised band with an uppercase, letter-spaced title and a bottom border

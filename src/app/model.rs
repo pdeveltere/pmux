@@ -280,6 +280,8 @@ pub enum Action {
     EditJob(PathBuf),
     /// Make a job file for this folder.
     NewJob(PathBuf),
+    /// Move a panel to the dock on this side.
+    Dock(super::Panel, super::Side),
     Sep,
 }
 
@@ -475,12 +477,10 @@ impl TabHit {
 /// A resizable panel edge.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Edge {
-    Sidebar,
-    Files,
-    /// The line between the workspace tree and the agents panel.
-    Agents,
-    /// The line between the file explorer and the jobs panel.
-    Jobs,
+    /// A dock's edge facing the panes.
+    Dock(super::Side),
+    /// The line above the `.1`th panel stacked in a dock.
+    Split(super::Side, usize),
 }
 
 #[cfg(test)]
