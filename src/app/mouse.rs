@@ -38,10 +38,9 @@ impl App {
         }
         if let Some(edge) = self.resizing {
             match edge {
-                Edge::Sidebar => self.sidebar_w = self.panel_width(x),
-                Edge::Files => self.files_w = self.panel_width(self.w - x),
-                Edge::Agents => self.resize_agents(y),
-                Edge::Jobs => self.resize_jobs(y),
+                Edge::Dock(super::Side::Left) => self.dock_w[0] = self.panel_width(x),
+                Edge::Dock(super::Side::Right) => self.dock_w[1] = self.panel_width(self.w - x),
+                Edge::Split(s, k) => self.resize_split(s, k, y),
             }
             self.dirty = true;
             return;
@@ -95,16 +94,14 @@ impl App {
     fn update_hover(&mut self, x: f32, y: f32) {
         let (mut hover, mut tab, mut file, mut agent, mut job, mut plus) = (None, None, None, None, None, false);
         let mut git = None;
-        let button = self.panel_button_at(x, y);
+        let button = self.panel_button_at(x, y).map(|(p, _)| p);
         let mut icon = CursorIcon::Default;
         let mut link = None;
         if self.prompt.is_none() {
             if button.is_some() {
                 icon = CursorIcon::Pointer;
-            } else if self.edge_at(x).is_some() {
-                icon = CursorIcon::ColResize;
-            } else if self.agents_edge_at(x, y) || self.jobs_edge_at(x, y) {
-                icon = CursorIcon::RowResize;
+            } else if let Some(e) = self.edge_at(x, y) {
+                icon = if matches!(e, Edge::Dock(_)) { CursorIcon::ColResize } else { CursorIcon::RowResize };
             } else if self.jobs_rect().contains(x, y) {
                 job = self.job_row_at(y);
             } else if self.git_rect().contains(x, y) {
@@ -212,29 +209,25 @@ impl App {
             }
         }
         let free = self.prompt.is_none();
-        if let Some(panel) = self.panel_button_at(x, y) {
-            if b == MouseButton::Left {
-                self.toggle_panel(panel);
-                self.update_hover(x, y);
+        if let Some((panel, r)) = self.panel_button_at(x, y) {
+            match b {
+                MouseButton::Left => {
+                    self.toggle_panel(panel);
+                    self.update_hover(x, y);
+                }
+                MouseButton::Right => self.dock_menu(panel, r),
+                _ => {}
             }
             return;
         }
-        let edge = self.edge_at(x);
-        if free && edge.is_none() && self.agents_edge_at(x, y) {
-            self.resizing = (b == MouseButton::Left).then_some(Edge::Agents);
+        let edge = self.edge_at(x, y);
+        if let Some(e) = edge.filter(|_| free) {
+            self.resizing = (b == MouseButton::Left).then_some(e);
             return;
         }
-        if free && edge.is_none() && self.jobs_edge_at(x, y) {
-            self.resizing = (b == MouseButton::Left).then_some(Edge::Jobs);
-            return;
-        }
-        if free && edge == Some(Edge::Files) {
-            self.resizing = (b == MouseButton::Left).then_some(Edge::Files);
-            return;
-        }
-        if self.jobs_rect().contains(x, y) && edge.is_none() {
+        if self.jobs_rect().contains(x, y) {
             match b {
-                MouseButton::Left => self.jobs_click(y),
+                MouseButton::Left => self.jobs_click(x, y),
                 MouseButton::Right if free => self.jobs_menu(y, x),
                 _ => {}
             }
@@ -244,24 +237,20 @@ impl App {
         if free && self.files_rect().contains(x, y) {
             return self.files_click(b, x, y);
         }
-        if free && self.git_rect().contains(x, y) && edge.is_none() {
+        if free && self.git_rect().contains(x, y) {
             self.git_click(b, x, y);
             return self.update_hover(x, y);
         }
-        let in_sidebar = self.sidebar_rect().contains(x, y);
-        if free && in_sidebar && b == MouseButton::Right && !self.agents_rect().contains(x, y) {
-            return self.open_sidebar_menu(self.sidebar_row_at(y), x, y);
-        }
-        if edge == Some(Edge::Sidebar) {
-            self.resizing = (b == MouseButton::Left).then_some(Edge::Sidebar);
-            return;
-        }
-        if in_sidebar && self.agents_rect().contains(x, y) {
+        if self.agents_rect().contains(x, y) {
             if b == MouseButton::Left {
                 self.agents_click(y);
             }
             self.update_hover(x, y);
             return;
+        }
+        let in_sidebar = self.sidebar_rect().contains(x, y);
+        if free && in_sidebar && b == MouseButton::Right {
+            return self.open_sidebar_menu(self.sidebar_row_at(y), x, y);
         }
         if in_sidebar {
             if b == MouseButton::Left {

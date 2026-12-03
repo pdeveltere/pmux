@@ -1,6 +1,6 @@
 //! Attaching to the background pmux: rebuild panes and tabs from the terminals it holds, and keep
 //! it up to date with the layout so the next window can do the same.
-use super::{App, Ev, Pane, State, Tab, View};
+use super::{App, Ev, Pane, Side, State, Tab, View};
 use crate::hold::{self, Link, Meta};
 use crate::term::Vt;
 use serde::{Deserialize, Serialize};
@@ -16,12 +16,22 @@ struct Saved {
     panels: Option<SavedPanels>,
 }
 
-/// Which panels are shown.
+/// Which panels are shown, and where.
 #[derive(Serialize, Deserialize)]
 struct SavedPanels {
     sidebar: bool,
     agents: bool,
     files: bool,
+    #[serde(default)]
+    jobs: bool,
+    /// Each panel's dock, by `Panel::idx` (missing: saved before panels could move).
+    #[serde(default)]
+    dock: Option<[Side; 4]>,
+    /// The git panel: shown, and its dock (apart from `dock` so older builds still read this).
+    #[serde(default)]
+    git: bool,
+    #[serde(default)]
+    git_dock: Option<Side>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -55,7 +65,17 @@ impl App {
         hold::pump(r, move |m| tx.send_event(Ev::Hold(m)).is_ok());
         let saved: Saved = serde_json::from_str(&w.layout).unwrap_or_default();
         if let Some(p) = &saved.panels {
-            (self.show_sidebar, self.show_agents, self.show_files) = (p.sidebar, p.agents, p.files);
+            (self.show_sidebar, self.show_agents, self.show_files, self.show_jobs) =
+                (p.sidebar, p.agents, p.files, p.jobs);
+            self.show_git = p.git;
+            if let Some(s) = p.git_dock {
+                self.dock[super::Panel::Git.idx()] = s;
+            }
+            match p.dock {
+                Some(d) => self.dock[..4].copy_from_slice(&d),
+                // The agents panel used to hide with the sidebar.
+                None => self.show_agents &= p.sidebar,
+            }
         }
         let mut placed = std::collections::HashSet::new();
         for t in &w.terms {
@@ -124,7 +144,8 @@ impl App {
         use std::hash::{Hash, Hasher};
         let hasher = std::collections::hash_map::DefaultHasher::new;
         let mut h = hasher();
-        (&self.current, self.show_sidebar, self.show_agents, self.show_files).hash(&mut h);
+        (&self.current, self.show_sidebar, self.show_agents, self.show_files, self.show_jobs, self.show_git, self.dock)
+            .hash(&mut h);
         // Views in any order: combine their hashes with a commutative sum.
         let views = self.views.iter().fold(0u64, |acc, (path, v)| {
             let mut vh = hasher();
@@ -191,7 +212,15 @@ impl App {
         let s = serde_json::to_string(&Saved {
             current: self.current.clone(),
             views,
-            panels: Some(SavedPanels { sidebar: self.show_sidebar, agents: self.show_agents, files: self.show_files }),
+            panels: Some(SavedPanels {
+                sidebar: self.show_sidebar,
+                agents: self.show_agents,
+                files: self.show_files,
+                jobs: self.show_jobs,
+                dock: Some([self.dock[0], self.dock[1], self.dock[2], self.dock[3]]),
+                git: self.show_git,
+                git_dock: Some(self.dock[super::Panel::Git.idx()]),
+            }),
         })
         .unwrap();
         link.layout(&s);

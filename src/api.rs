@@ -28,6 +28,10 @@ Coordinate:
   pmux new claude           open a pane next to you and run a command in it
   pmux open src/x.rs        show a file to the operator in an editor tab (no focus change)
 
+Job runs (when a pmux job started you): hand over what you made, shown with the run
+  pmux result ~/briefs/x.html   a file (a page opens in the browser) or a URL; may repeat
+  pmux result --text \"...\"      or the result itself, as text
+
 State (the sidebar shows it to the operator):
   pmux status working|waiting|idle|done|error|clear
 ";
@@ -176,8 +180,14 @@ fn wait_deadline(args: &[String]) -> Option<(usize, Instant)> {
 
 /// `pmux <cmd>`: send one request to the running window and print the reply. Returns the exit code.
 pub fn client(mut args: Vec<String>) -> i32 {
-    // `open` takes a path relative to the caller's cwd; the app has its own cwd.
-    if args.first().map(String::as_str) == Some("open") {
+    // `open` takes a path relative to the caller's cwd; the app has its own cwd. So does `result`,
+    // unless it's text or a URL.
+    let path_arg = match args.first().map(String::as_str) {
+        Some("open") => true,
+        Some("result") => args.get(1).is_some_and(|a| a != "--text" && !a.contains("://")),
+        _ => false,
+    };
+    if path_arg {
         if let Some(p) = args.get_mut(1) {
             if let Ok(abs) = std::fs::canonicalize(&*p) {
                 *p = abs.display().to_string();

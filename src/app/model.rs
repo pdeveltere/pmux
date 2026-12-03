@@ -274,12 +274,16 @@ pub enum Action {
     ShowPane(u32),
     /// Show a job's past run: (index into `App::jobs`, into its runs).
     ShowRun(usize, usize),
-    /// Open `~/.pmux/jobs.toml` (at this 0-based line).
-    EditJobs(Option<usize>),
-    /// Add a job for this folder to `jobs.toml`.
+    /// Open what a job's run made: (index into `App::jobs`, into its runs).
+    OpenResults(usize, usize),
+    /// Open this job file.
+    EditJob(PathBuf),
+    /// Make a job file for this folder.
     NewJob(PathBuf),
     /// A git panel action.
     Git(super::GitAction),
+    /// Move a panel to the dock on this side.
+    Dock(super::Panel, super::Side),
     Sep,
 }
 
@@ -475,12 +479,10 @@ impl TabHit {
 /// A resizable panel edge.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Edge {
-    Sidebar,
-    Files,
-    /// The line between the workspace tree and the agents panel.
-    Agents,
-    /// The line between the file explorer and the jobs panel.
-    Jobs,
+    /// A dock's edge facing the panes.
+    Dock(super::Side),
+    /// The line above the `.1`th panel stacked in a dock.
+    Split(super::Side, usize),
 }
 
 #[cfg(test)]

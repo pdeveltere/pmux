@@ -104,7 +104,7 @@ pub enum Ev {
     OpenSettings,
     /// A notification about this pane was clicked: show it.
     ShowPane(u32),
-    /// `~/.pmux/jobs.toml` changed.
+    /// A file in `~/.pmux/jobs/` changed.
     Jobs,
     /// The git panel's changes for this view were read (`None`: not in a git checkout).
     GitChanges(PathBuf, Option<crate::changes::Changes>),
@@ -118,16 +118,49 @@ pub enum Ev {
 
 pub type Tx = EventLoopProxy<Ev>;
 
-/// A panel that can be hidden and shown again.
+/// A panel that can be hidden and shown again, docked on either side of the panes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Panel {
     Sidebar,
     Agents,
-    /// The scheduled jobs, in the agents panel's place.
+    /// The scheduled jobs.
     Jobs,
-    /// Uncommitted changes, in the explorer's place.
-    Git,
     Files,
+    /// Uncommitted changes; it and the explorer take turns.
+    Git,
+}
+
+impl Panel {
+    /// Top to bottom, the order panels sharing a dock stack in.
+    pub const STACK: [Panel; 5] = [Panel::Sidebar, Panel::Files, Panel::Git, Panel::Agents, Panel::Jobs];
+
+    pub fn idx(self) -> usize {
+        self as usize
+    }
+
+    pub fn default_side(self) -> Side {
+        match self {
+            Panel::Sidebar | Panel::Agents => Side::Left,
+            Panel::Jobs | Panel::Files | Panel::Git => Side::Right,
+        }
+    }
+}
+
+/// Which side of the panes a dock is on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    pub fn other(self) -> Side {
+        match self {
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+        }
+    }
 }
 
 /// Which part of the window takes keyboard input.
@@ -148,16 +181,16 @@ pub struct App {
     pub current: Option<PathBuf>,
     pub focus: Focus,
     pub show_sidebar: bool,
-    /// Agents panel shown (at the bottom of the sidebar, when that's shown).
     pub show_agents: bool,
-    /// Jobs panel shown (on the right, below the file explorer).
     pub show_jobs: bool,
+    /// The side each panel is docked on, by `Panel::idx`.
+    pub dock: [Side; 5],
+    /// Each panel's share of its dock's height, by `Panel::idx` (relative to the others shown there).
+    pub share: [f32; 5],
     /// Jobs panel row under the mouse, and its scroll (first visible row).
     pub jobs_hover: Option<usize>,
     jobs_top: usize,
-    /// Share of the right column's height the jobs panel takes when the explorer is shown too.
-    pub jobs_share: f32,
-    /// Scheduled jobs (`jobs.toml`), when each last ran, and why the file can't be used.
+    /// Scheduled jobs (`~/.pmux/jobs/`), when each last ran, and why a job file can't be used.
     pub jobs: Vec<crate::jobs::Job>,
     pub job_runs: HashMap<String, crate::jobs::Run>,
     pub jobs_error: Option<String>,
@@ -172,7 +205,8 @@ pub struct App {
     pub status_hover: Option<Panel>,
     /// The sidebar header's + (new workspace at ~) is under the mouse.
     pub plus_hover: bool,
-    pub sidebar_w: f32, // logical px
+    /// Left and right dock widths, logical px.
+    pub dock_w: [f32; 2],
     pub sel: usize,
     pub hover: Option<usize>,
     /// Tab bar part under the mouse.
@@ -185,8 +219,6 @@ pub struct App {
     /// wheel scrolls freely; a selection change scrolls just enough to show it).
     side_top: std::cell::Cell<usize>,
     side_sel: std::cell::Cell<usize>,
-    /// Share of the sidebar's height the agents panel takes (drag its top edge to resize).
-    pub agents_share: f32,
     /// A done agent you're looking at: listed under Done until focus leaves it.
     held: Option<u32>,
     /// Recently closed tabs, newest last: what ⌘⇧T and the agents panel open again. On disk too.
@@ -265,10 +297,9 @@ pub struct App {
     /// File explorer per view root, shown for the current view on the right.
     pub files: HashMap<PathBuf, Explorer>,
     pub show_files: bool,
-    /// Git panel shown (in the explorer's place), and its state.
+    /// Git panel shown (it and the explorer take turns), and its state.
     pub show_git: bool,
     pub git: GitPanel,
-    pub files_w: f32, // logical px
     pub files_hover: Option<usize>,
     /// Explorer row whose symlink arrow is hovered, and since when (its tooltip shows after `TOOLTIP_DELAY`).
     pub link_hover: Option<(usize, Instant)>,
@@ -339,9 +370,10 @@ impl App {
             show_sidebar: true,
             show_agents: true,
             show_jobs: false,
+            dock: [Panel::Sidebar, Panel::Agents, Panel::Jobs, Panel::Files, Panel::Git].map(Panel::default_side),
+            share: [1.0 - AGENTS_SHARE, AGENTS_SHARE, AGENTS_SHARE, 1.0 - AGENTS_SHARE, 1.0 - AGENTS_SHARE],
             jobs_hover: None,
             jobs_top: 0,
-            jobs_share: AGENTS_SHARE,
             jobs: Vec::new(),
             job_runs: crate::jobs::load_runs(),
             jobs_error: None,
@@ -351,7 +383,7 @@ impl App {
             jobs_watcher: watch::Watcher::new(tx.clone(), jobs::changed),
             status_hover: None,
             plus_hover: false,
-            sidebar_w: SIDEBAR_W,
+            dock_w: [SIDEBAR_W, FILES_W],
             sel: 0,
             hover: None,
             tab_hover: None,
@@ -359,7 +391,6 @@ impl App {
             agents_top: 0,
             side_top: Default::default(),
             side_sel: Default::default(),
-            agents_share: AGENTS_SHARE,
             held: None,
             closed: closed::load(),
             prefix: false,
@@ -416,7 +447,6 @@ impl App {
             show_files: true,
             show_git: false,
             git: GitPanel::new(git_tx),
-            files_w: FILES_W,
             files_hover: None,
             link_hover: None,
             status_busy: false,
@@ -721,14 +751,14 @@ impl App {
     pub fn panel_shown(&self, p: Panel) -> bool {
         match p {
             Panel::Sidebar => self.show_sidebar,
-            Panel::Agents => self.show_sidebar && self.show_agents,
+            Panel::Agents => self.show_agents,
             Panel::Jobs => self.show_jobs,
             Panel::Git => self.git_shown(),
             Panel::Files => self.show_files && self.explorer().is_some(),
         }
     }
 
-    /// Hide `p` if it's shown, else show it (the agents panel brings the sidebar with it).
+    /// Hide `p` if it's shown, else show it.
     pub(super) fn toggle_panel(&mut self, p: Panel) {
         let on = !self.panel_shown(p);
         match p {
@@ -746,7 +776,6 @@ impl App {
             Panel::Agents => {
                 self.show_agents = on;
                 self.agents_hover = None;
-                self.show_sidebar |= on;
             }
             Panel::Jobs => {
                 self.show_jobs = on;

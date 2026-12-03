@@ -3,7 +3,9 @@ use super::*;
 
 /// Sidebar: the folder tree and git folders' worktrees, drawn like the explorer (Zed's project panel).
 pub(super) fn sidebar(app: &App, p: &mut Painter) {
-    panel(app, p, app.sidebar_rect(), true);
+    if !dock_panel(app, p, Panel::Sidebar) {
+        return;
+    }
     panel_header(app, p, app.sidebar_header(), "Workspaces", app.focus == Focus::Sidebar);
     // + opens a new workspace at ~.
     let plus = app.sidebar_plus();
@@ -120,20 +122,15 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
             p.rect(R { x: t.icon.x, y, w: t.bg.x + t.bg.w - t.icon.x, h: thick }, th().accent);
         }
     }
-    agents(app, p);
 }
 
 /// Agents panel, under the workspace tree: Needs you / Done / Working / Idle sections.
 pub(super) fn agents(app: &App, p: &mut Painter) {
-    let area = app.agents_rect();
-    if area.h <= 0.0 {
+    if !dock_panel(app, p, Panel::Agents) {
         return;
     }
-    let line = app.hairline();
-    p.rect(R { h: line, ..area }, th().border);
     let rows = app.agent_rows();
-    let header = app.agents_header();
-    panel_header(app, p, R { y: header.y + line, h: header.h - line, ..header }, "Agents", false);
+    panel_header(app, p, app.agents_header(), "Agents", false);
     let tree = app.agents_tree(rows.len());
     if rows.is_empty() {
         let r = R { y: tree.area.y, h: tree.row_h(), ..tree.area };
@@ -206,18 +203,10 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
 /// Jobs panel, on the right below the explorer: the scheduled jobs, with when they run
 /// next and their last run's state; an open job's past runs under it.
 pub(super) fn jobs(app: &App, p: &mut Painter) {
-    let area = app.jobs_rect();
-    if area.h <= 0.0 || area.w <= 0.0 {
+    if !dock_panel(app, p, Panel::Jobs) {
         return;
     }
-    panel(app, p, area, false);
-    let line = app.hairline();
-    let mut header = app.jobs_header();
-    if app.top_rect().h > 0.0 {
-        p.rect(R { h: line, ..area }, th().border);
-        header = R { y: header.y + line, h: header.h - line, ..header };
-    }
-    panel_header(app, p, header, "Jobs", false);
+    panel_header(app, p, app.jobs_header(), "Jobs", false);
     let rows = app.job_rows();
     let tree = app.jobs_tree(rows.len());
     let now = crate::cron::now();
@@ -246,10 +235,10 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
                 if let Some(c) = bg {
                     p.rect(r, c);
                 }
-                // The last run's state on the right, while its tab is open.
-                let mut end = t.right;
+                // The last run's result and, while its tab is open, its state on the right.
+                let mut end = result_mark(app, p, &rows[i], &t);
                 if let Some(st) = pane.and_then(|id| app.panes[&id].state()) {
-                    p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(th().sidebar));
+                    p.state_mark(end - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(th().sidebar));
                     end -= dd + app.px(8.0);
                 }
                 let next = match app.job_next(j) {
@@ -268,13 +257,13 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
                 if let Some(c) = bg {
                     p.rect(r, c);
                 }
-                let mut end = t.right;
+                let mut end = result_mark(app, p, &rows[i], &t);
                 if let Some(st) = pane.and_then(|id| app.panes[&id].state()) {
-                    p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(th().sidebar));
+                    p.state_mark(end - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(th().sidebar));
                     end -= dd + app.px(8.0);
                 } else if run.error.is_some() {
                     end = p.text_right("failed", end, r, 11.0, th().behind, false) - app.px(8.0);
-                } else if pane.is_none() && run.log.is_none() {
+                } else if pane.is_none() && run.log.is_none() && run.results.is_empty() {
                     end = p.text_right("no log", end, r, 11.0, th().faint, false) - app.px(8.0);
                 }
                 let x = left + app.px(12.0);
@@ -284,6 +273,17 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
             }
         }
     }
+}
+
+/// A jobs row's result mark, at its right end, when its run handed over a result. Where the
+/// rest of the row ends.
+fn result_mark(app: &App, p: &mut Painter, row: &JobRow, t: &TreeRow) -> f32 {
+    if app.row_results(row).is_none() {
+        return t.right;
+    }
+    let r = app.jobs_result_icon(t);
+    p.icon_pt(&icons::ARROW_UP_RIGHT, r, th().accent, crate::app::LINK_PT);
+    r.x - app.px(8.0)
 }
 
 fn folder(open: bool) -> &'static Icon {
@@ -296,9 +296,10 @@ fn folder(open: bool) -> &'static Icon {
 
 /// File explorer on the right: the same tree as the sidebar, with file-type icons and git status colors.
 pub(super) fn files(app: &App, p: &mut Painter) {
-    let fr = app.files_rect();
-    let Some(e) = app.explorer().filter(|_| fr.w > 0.0) else { return };
-    panel(app, p, fr, false);
+    let Some(e) = app.explorer() else { return };
+    if !dock_panel(app, p, Panel::Files) {
+        return;
+    }
     panel_header(app, p, app.files_header(), "Files", app.focus == Focus::Files);
     let levels: Vec<usize> = e.entries.iter().map(|en| en.depth).collect();
     let focused = app.focus == Focus::Files;

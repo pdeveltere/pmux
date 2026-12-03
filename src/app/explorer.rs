@@ -42,7 +42,7 @@ impl App {
         if self.show_files {
             return;
         }
-        if self.show_git {
+        if self.show_git && self.side_of(super::Panel::Files) == self.side_of(super::Panel::Git) {
             self.hide_git();
         }
         self.show_files = true;

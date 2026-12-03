@@ -39,13 +39,11 @@ fn checkbox(app: &App, p: &mut Painter, r: R, st: Staged, hover: bool, bg: C) {
     }
 }
 
-/// The git panel, in the explorer's place on the right.
+/// The git panel, docked (on the right by default) in the explorer's place.
 pub(super) fn git_panel(app: &App, p: &mut Painter) {
-    let area = app.git_rect();
-    if area.w <= 0.0 || area.h <= 0.0 {
+    if !dock_panel(app, p, Panel::Git) {
         return;
     }
-    panel(app, p, area, false);
     let g = &app.git;
     let focused = app.focus == Focus::Git;
     let header = app.git_header();

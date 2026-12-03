@@ -187,7 +187,7 @@ impl App {
         if self.show_git {
             return;
         }
-        if self.show_files {
+        if self.show_files && self.side_of(super::Panel::Files) == self.side_of(super::Panel::Git) {
             self.hide_files();
         }
         self.show_git = true;
@@ -424,11 +424,8 @@ impl App {
 
     // ---- geometry ----
 
-    /// The panel minus its left border.
     fn git_content(&self) -> R {
-        let r = self.git_rect();
-        let line = if r.w > 0.0 { self.hairline() } else { 0.0 };
-        R { x: r.x + line, w: (r.w - line).max(0.0), ..r }
+        self.panel_content(super::Panel::Git)
     }
 
     pub fn git_header(&self) -> R {

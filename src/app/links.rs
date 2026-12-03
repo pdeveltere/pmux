@@ -189,7 +189,7 @@ impl App {
 }
 
 /// HTML files (reports, artifacts an agent wrote) are meant to be viewed, so they open in the browser.
-fn is_web_page(path: &Path) -> bool {
+pub(super) fn is_web_page(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "html" | "htm" | "xhtml"))

@@ -53,6 +53,19 @@ impl App {
     }
 
     /// Open a menu at (x, y), kept inside the window.
+    /// Right-click on a panel's status bar button: move it to the other dock, as in Zed. The menu
+    /// opens above the button.
+    pub(super) fn dock_menu(&mut self, p: super::Panel, b: super::R) {
+        let s = self.side_of(p).other();
+        let label = match s {
+            super::Side::Left => "Dock Left",
+            super::Side::Right => "Dock Right",
+        };
+        let items = vec![item(label, Action::Dock(p, s))];
+        let (_, h) = self.menu_size(&items);
+        self.show_menu(items, b.x, b.y - h);
+    }
+
     pub(super) fn show_menu(&mut self, items: Vec<MenuItem>, x: f32, y: f32) {
         let (w, h) = self.menu_size(&items);
         let x = x.min(self.w - w - self.px(4.0)).max(0.0);
@@ -130,10 +143,15 @@ impl App {
             Action::RunJob(name) => self.run_job(&name),
             Action::EnableJob(name, on) => self.enable_job(&name, on),
             Action::ShowPane(id) => self.show_pane(id),
-            Action::EditJobs(line) => self.edit_jobs(line),
+            Action::EditJob(f) => self.open_jobs_file(&f),
             Action::ShowRun(i, k) => self.show_run(i, k),
+            Action::OpenResults(i, k) => self.open_results(i, k),
             Action::NewJob(d) => self.new_job(&d),
             Action::Git(a) => self.git_action(a),
+            Action::Dock(p, s) => {
+                self.dock[p.idx()] = s;
+                self.status_hover = None;
+            }
             Action::Sep => {}
         }
     }

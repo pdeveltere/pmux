@@ -1,5 +1,5 @@
 //! Window geometry, in physical px: panels, tabs, panes, sidebar and explorer rows, hit testing.
-use super::{Action, App, TabHit};
+use super::{Action, App, Edge, Panel, Side, TabHit};
 
 // Layout, in logical px (multiplied by the scale factor).
 /// Sidebar default width.
@@ -165,20 +165,14 @@ impl App {
 
     // ---- panels ----
 
-    pub fn sidebar_rect(&self) -> R {
-        if !self.show_sidebar {
-            return R::default();
-        }
-        R { x: 0.0, y: 0.0, w: self.px(self.sidebar_w), h: self.h - self.px(STATUS_H) }
-    }
-
     pub fn status_rect(&self) -> R {
         let h = self.px(STATUS_H);
         R { x: 0.0, y: self.h - h, w: self.w, h }
     }
 
-    /// The status bar's panel toggles, each on its panel's side as in Zed (none while a prompt has the bar).
-    pub fn panel_buttons(&self) -> Vec<(super::Panel, R)> {
+    /// The status bar's panel toggles, each on its panel's dock side as in Zed (none while a
+    /// prompt has the bar).
+    pub fn panel_buttons(&self) -> Vec<(Panel, R)> {
         if self.prompt.as_ref().is_some_and(|p| !p.inline) {
             return Vec::new();
         }
@@ -186,97 +180,122 @@ impl App {
         let (line, w, gap) = (self.hairline(), self.px(STATUS_H - 2.0), self.px(2.0));
         let y = r.y + line + self.px(1.0);
         let h = r.h - line - self.px(2.0);
-        let left = |i: f32| R { x: self.px(6.0) + i * (w + gap), y, w, h };
-        vec![
-            (super::Panel::Sidebar, left(0.0)),
-            (super::Panel::Agents, left(1.0)),
-            (super::Panel::Jobs, R { x: r.w - self.px(6.0) - 3.0 * w - 2.0 * gap, y, w, h }),
-            (super::Panel::Git, R { x: r.w - self.px(6.0) - 2.0 * w - gap, y, w, h }),
-            (super::Panel::Files, R { x: r.w - self.px(6.0) - w, y, w, h }),
-        ]
+        let order = [Panel::Sidebar, Panel::Agents, Panel::Jobs, Panel::Git, Panel::Files];
+        let on = |s: Side| order.into_iter().filter(move |p| self.side_of(*p) == s);
+        let right: Vec<Panel> = on(Side::Right).collect();
+        let x0 = r.w - self.px(6.0) - right.len() as f32 * (w + gap) + gap;
+        on(Side::Left)
+            .enumerate()
+            .map(|(i, p)| (p, R { x: self.px(6.0) + i as f32 * (w + gap), y, w, h }))
+            .chain(right.into_iter().enumerate().map(|(i, p)| (p, R { x: x0 + i as f32 * (w + gap), y, w, h })))
+            .collect()
     }
 
-    pub(super) fn panel_button_at(&self, x: f32, y: f32) -> Option<super::Panel> {
-        self.panel_buttons().into_iter().find(|(_, r)| r.contains(x, y)).map(|(p, _)| p)
+    pub(super) fn panel_button_at(&self, x: f32, y: f32) -> Option<(Panel, R)> {
+        self.panel_buttons().into_iter().find(|(_, r)| r.contains(x, y))
     }
 
-    /// The right column: file explorer (or git panel) above the jobs panel; empty when none is shown.
-    pub fn right_rect(&self) -> R {
-        if !self.top_shown() && !self.show_jobs {
-            return R::default();
+    pub fn side_of(&self, p: Panel) -> Side {
+        self.dock[p.idx()]
+    }
+
+    /// The shown panels docked on `s`, top to bottom.
+    pub fn docked(&self, s: Side) -> Vec<Panel> {
+        Panel::STACK.into_iter().filter(|p| self.side_of(*p) == s && self.panel_shown(*p)).collect()
+    }
+
+    /// A dock: the column its panels stack in; zero width when it has none.
+    pub fn dock_rect(&self, s: Side) -> R {
+        let h = self.h - self.px(STATUS_H);
+        let w = |s: Side| if self.docked(s).is_empty() { 0.0 } else { self.px(self.dock_w[s as usize]) };
+        match s {
+            Side::Left => R { x: 0.0, y: 0.0, w: w(s), h },
+            Side::Right => {
+                let w = w(s).min((self.w - w(Side::Left) - self.px(200.0)).max(0.0));
+                R { x: self.w - w, y: 0.0, w, h }
+            }
         }
-        let w = self.px(self.files_w).min((self.w - self.sidebar_rect().w - self.px(200.0)).max(0.0));
-        R { x: self.w - w, y: 0.0, w, h: self.h - self.px(STATUS_H) }
     }
 
-    fn explorer_shown(&self) -> bool {
-        self.show_files && self.explorer().is_some()
-    }
-
-    /// The explorer or the git panel is shown (they take turns at the top of the right column).
-    fn top_shown(&self) -> bool {
-        self.explorer_shown() || self.git_shown()
-    }
-
-    /// The top of the right column, above the jobs panel; empty when neither panel is shown there.
-    pub fn top_rect(&self) -> R {
-        if !self.top_shown() {
-            return R::default();
+    /// The shown panels of dock `s` and their rects, split by their shares. Each keeps at least
+    /// its header and one row when there's room.
+    pub fn dock_split(&self, s: Side) -> Vec<(Panel, R)> {
+        let (c, ps) = (self.dock_rect(s), self.docked(s));
+        let n = ps.len();
+        if n == 0 {
+            return Vec::new();
         }
-        let c = self.right_rect();
-        R { h: (self.jobs_rect().y - c.y).max(0.0), ..c }
+        let total: f32 = ps.iter().map(|p| self.share[p.idx()]).sum::<f32>().max(f32::EPSILON);
+        let min = self.px(PANEL_HEADER_H + ROW_H).min(c.h / n as f32);
+        let mut b = vec![c.y; n + 1];
+        let mut acc = 0.0;
+        for (k, p) in ps.iter().enumerate() {
+            acc += self.share[p.idx()];
+            b[k + 1] = c.y + c.h * acc / total;
+        }
+        b[n] = c.y + c.h;
+        for k in 1..n {
+            b[k] = b[k].max(b[k - 1] + min);
+        }
+        for k in (1..n).rev() {
+            b[k] = b[k].min(b[k + 1] - min).round();
+        }
+        ps.into_iter().enumerate().map(|(k, p)| (p, R { y: b[k], h: b[k + 1] - b[k], ..c })).collect()
     }
 
-    /// File explorer: the top of the right column; empty when hidden or no view is open.
+    /// Panel `p`'s rect; empty when it isn't shown.
+    pub fn panel_rect(&self, p: Panel) -> R {
+        let s = self.side_of(p);
+        self.dock_split(s).into_iter().find(|(q, _)| *q == p).map_or(R { h: 0.0, ..self.dock_rect(s) }, |(_, r)| r)
+    }
+
+    /// Panel `p` minus its border on the panes' side, and minus the line above it when another
+    /// panel is stacked on top.
+    pub fn panel_content(&self, p: Panel) -> R {
+        let r = self.panel_rect(p);
+        if r.w <= 0.0 || r.h <= 0.0 {
+            return r;
+        }
+        let line = self.hairline();
+        let top = if r.y > 0.0 { line } else { 0.0 };
+        let x = if self.side_of(p) == Side::Right { r.x + line } else { r.x };
+        R { x, y: r.y + top, w: (r.w - line).max(0.0), h: (r.h - top).max(0.0) }
+    }
+
+    pub fn sidebar_rect(&self) -> R {
+        self.panel_rect(Panel::Sidebar)
+    }
+
     pub fn files_rect(&self) -> R {
-        if self.explorer_shown() && !self.git_shown() {
-            self.top_rect()
-        } else {
-            R::default()
-        }
+        self.panel_rect(Panel::Files)
     }
 
-    /// Git panel: the top of the right column, in the explorer's place.
-    pub fn git_rect(&self) -> R {
-        if self.git_shown() {
-            self.top_rect()
-        } else {
-            R::default()
-        }
-    }
-
-    /// Jobs panel: the bottom of the right column, or all of it without the explorer.
     pub fn jobs_rect(&self) -> R {
-        let c = self.right_rect();
-        if !self.show_jobs {
-            return R { y: c.y + c.h, h: 0.0, ..c };
-        }
-        if !self.top_shown() {
-            return c;
-        }
-        let min = self.px(PANEL_HEADER_H + ROW_H);
-        let h = (c.h * self.jobs_share).round().clamp(min.min(c.h), (c.h - min).max(min.min(c.h)));
-        R { y: c.y + c.h - h, h, ..c }
+        self.panel_rect(Panel::Jobs)
     }
 
-    /// Between the sidebar and the explorer, below the tab bar.
+    pub fn git_rect(&self) -> R {
+        self.panel_rect(Panel::Git)
+    }
+
+    pub fn agents_rect(&self) -> R {
+        self.panel_rect(Panel::Agents)
+    }
+
+    /// Between the docks, below the tab bar.
     pub fn pane_area(&self) -> R {
-        let x = self.sidebar_rect().w;
+        let x = self.dock_rect(Side::Left).w;
         let top = self.tab_bar().h;
-        R { x, y: top, w: (self.w - x - self.right_rect().w).max(0.0), h: (self.h - self.px(STATUS_H) - top).max(0.0) }
+        let w = self.w - x - self.dock_rect(Side::Right).w;
+        R { x, y: top, w: w.max(0.0), h: (self.h - self.px(STATUS_H) - top).max(0.0) }
     }
 
-    /// Sidebar content: the panel minus its right border.
     pub(super) fn sidebar_content(&self) -> R {
-        let sb = self.sidebar_rect();
-        R { w: (sb.w - self.hairline()).max(0.0), ..sb }
+        self.panel_content(Panel::Sidebar)
     }
 
-    /// Explorer content: the panel minus its left border.
     fn files_content(&self) -> R {
-        let f = self.files_rect();
-        let line = if f.w > 0.0 { self.hairline() } else { 0.0 };
-        R { x: f.x + line, w: (f.w - line).max(0.0), ..f }
+        self.panel_content(Panel::Files)
     }
 
     /// A panel's title header: the top of its content, as tall as the tab bar so they line up.
@@ -290,20 +309,14 @@ impl App {
         R { y: content.y + h, h: (content.h - h).max(0.0), ..content }
     }
 
-    /// The sidebar above the agents panel: workspace tree.
-    fn workspaces_content(&self) -> R {
-        let c = self.sidebar_content();
-        R { h: (self.agents_rect().y - c.y).max(0.0), ..c }
-    }
-
     pub fn sidebar_header(&self) -> R {
-        self.header_of(self.workspaces_content())
+        self.header_of(self.sidebar_content())
     }
 
     /// The + (new workspace at ~) at the right end of the sidebar header.
     pub fn sidebar_plus(&self) -> R {
         let h = self.sidebar_header();
-        if !self.show_sidebar || h.h <= 0.0 {
+        if h.h <= 0.0 || h.w <= 0.0 {
             return R::default();
         }
         let d = self.px(20.0).min(h.h);
@@ -321,8 +334,7 @@ impl App {
     /// The sidebar's tree of `nrows` rows. Keeps its wheel scroll; when the selection changes it
     /// scrolls just enough to show it.
     pub fn sidebar_tree(&self, nrows: usize) -> Tree {
-        let t =
-            Tree { row_pt: SIDEBAR_ROW_H, ..self.make_tree(self.below_header(self.workspaces_content()), 0, nrows) };
+        let t = Tree { row_pt: SIDEBAR_ROW_H, ..self.make_tree(self.below_header(self.sidebar_content()), 0, nrows) };
         let cap = t.capacity();
         let sel = self.sel.min(nrows.saturating_sub(1));
         let mut top = self.side_top.get();
@@ -348,17 +360,41 @@ impl App {
         self.make_tree(self.below_header(self.files_content()), top, len)
     }
 
-    /// The panel edge under x, if any.
-    pub(super) fn edge_at(&self, x: f32) -> Option<super::Edge> {
+    /// The panel edge under (x, y), if any: a dock's inner edge, or the line between two panels
+    /// stacked in a dock.
+    pub(super) fn edge_at(&self, x: f32, y: f32) -> Option<Edge> {
         let grab = self.px(EDGE_GRAB);
-        let f = self.right_rect();
-        if self.show_sidebar && (x - self.sidebar_rect().w).abs() <= grab {
-            Some(super::Edge::Sidebar)
-        } else if f.w > 0.0 && (x - f.x).abs() <= grab {
-            Some(super::Edge::Files)
-        } else {
-            None
+        let (l, r) = (self.dock_rect(Side::Left), self.dock_rect(Side::Right));
+        if l.w > 0.0 && (x - l.w).abs() <= grab {
+            return Some(Edge::Dock(Side::Left));
         }
+        if r.w > 0.0 && (x - r.x).abs() <= grab {
+            return Some(Edge::Dock(Side::Right));
+        }
+        [Side::Left, Side::Right].into_iter().find_map(|s| {
+            let split = self.dock_split(s);
+            (1..split.len())
+                .find(|&k| {
+                    let r = split[k].1;
+                    x >= r.x && x < r.x + r.w && (y - r.y).abs() <= grab
+                })
+                .map(|k| Edge::Split(s, k))
+        })
+    }
+
+    /// Drag the line above the `k`th panel of dock `s` to screen y: the panels on either side of
+    /// it trade height.
+    pub(super) fn resize_split(&mut self, s: Side, k: usize, y: f32) {
+        let split = self.dock_split(s);
+        let (Some((a, ra)), Some((b, rb))) = (split.get(k.wrapping_sub(1)), split.get(k)) else { return };
+        let (top, bot) = (ra.y, rb.y + rb.h);
+        if bot <= top {
+            return;
+        }
+        let sum = self.share[a.idx()] + self.share[b.idx()];
+        let f = ((y - top) / (bot - top)).clamp(0.02, 0.98);
+        self.share[a.idx()] = sum * f;
+        self.share[b.idx()] = sum * (1.0 - f);
     }
 
     /// A panel width (logical px) for an edge dragged to `w` physical px.
@@ -372,9 +408,9 @@ impl App {
 
     /// Tab strip above the panes; zero height when no worktree is open.
     pub fn tab_bar(&self) -> R {
-        let x = self.sidebar_rect().w;
+        let x = self.dock_rect(Side::Left).w;
         let h = if self.current.is_some() { self.px(TAB_H) } else { 0.0 };
-        R { x, y: 0.0, w: (self.w - x - self.right_rect().w).max(0.0), h }
+        R { x, y: 0.0, w: (self.w - x - self.dock_rect(Side::Right).w).max(0.0), h }
     }
 
     /// (tab, its × button) per tab of the current view, then the + (new tab) button.

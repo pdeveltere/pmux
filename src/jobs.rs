@@ -1,21 +1,14 @@
 //! Scheduled jobs: commands or agent prompts pmux runs on a cron schedule, each in a new tab of
-//! its folder. Defined in `~/.pmux/jobs.toml` (yours, not a repo's: cloning a repo mustn't
-//! schedule anything); when each last ran is kept in the state dir.
+//! its folder. Each is a file in `~/.pmux/jobs/`, named after the job (yours, not a repo's:
+//! cloning a repo mustn't schedule anything); when each last ran is kept in the state dir.
 use crate::cron::Cron;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
-
-#[derive(Deserialize)]
-struct File {
-    #[serde(default)]
-    job: Vec<JobCfg>,
-}
+use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct JobCfg {
-    name: String,
     schedule: String,
     dir: String,
     /// Asked of the agent: `claude '<prompt>'`.
@@ -41,8 +34,8 @@ pub struct Job {
     pub dir: PathBuf,
     pub what: What,
     pub enabled: bool,
-    /// Where it starts in `jobs.toml` (0-based line).
-    pub line: usize,
+    /// Its file, `<name>.toml` in `dir()`.
+    pub file: PathBuf,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -108,50 +101,59 @@ impl Job {
     }
 }
 
-pub fn path() -> PathBuf {
-    crate::config::home().join(".pmux/jobs.toml")
+/// Where the jobs' files are.
+pub fn dir() -> PathBuf {
+    crate::config::home().join(".pmux/jobs")
 }
 
-/// The jobs in `jobs.toml` (none when it doesn't exist), or why it can't be used.
+/// The file job `name` is kept in.
+pub fn file(name: &str) -> PathBuf {
+    dir().join(format!("{name}.toml"))
+}
+
+/// The jobs in `dir()`, by file name (none when it doesn't exist), or why one can't be used.
 pub fn load() -> Result<Vec<Job>, String> {
-    match std::fs::read_to_string(path()) {
-        Ok(s) => parse(&s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(format!("jobs.toml: {e}")),
-    }
+    let d = dir();
+    let entries = match std::fs::read_dir(&d) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", crate::config::tilde(&d))),
+    };
+    let mut files: Vec<PathBuf> =
+        entries.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect();
+    files.sort();
+    files
+        .into_iter()
+        .map(|f| {
+            let s = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", crate::config::tilde(&f)))?;
+            parse(&f, &s)
+        })
+        .collect()
 }
 
-fn parse(s: &str) -> Result<Vec<Job>, String> {
-    let f: File = toml::from_str(s).map_err(|e| format!("jobs.toml: {}", e.message()))?;
-    let starts: Vec<usize> =
-        s.lines().enumerate().filter(|(_, l)| l.trim_start().starts_with("[[job]]")).map(|(i, _)| i).collect();
-    let mut jobs: Vec<Job> = Vec::new();
-    for j in f.job {
-        let bad = |m: String| format!("jobs.toml, job '{}': {m}", j.name);
-        if jobs.iter().any(|o| o.name == j.name) {
-            return Err(bad("the name is used twice".into()));
+/// Job file `file` holding `s`: the job is named after the file.
+fn parse(file: &Path, s: &str) -> Result<Job, String> {
+    let name = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let bad = |m: String| format!("jobs/{name}.toml: {m}");
+    let j: JobCfg = toml::from_str(s).map_err(|e| bad(e.message().to_string()))?;
+    let schedule = Cron::parse(&j.schedule).map_err(bad)?;
+    let agent = j.agent.as_deref().map_or(Agent::Claude, Agent::parse);
+    let what = match (j.prompt, j.command) {
+        (Some(_), None) if agent == Agent::Other(String::new()) => return Err(bad("agent is empty".into())),
+        (Some(_), None) if agent == Agent::Opencode && j.model.is_some() => {
+            return Err(bad("opencode takes no model: set it in opencode's config".into()));
         }
-        let schedule = Cron::parse(&j.schedule).map_err(bad)?;
-        let agent = j.agent.as_deref().map_or(Agent::Claude, Agent::parse);
-        let what = match (j.prompt, j.command) {
-            (Some(_), None) if agent == Agent::Other(String::new()) => return Err(bad("agent is empty".into())),
-            (Some(_), None) if agent == Agent::Opencode && j.model.is_some() => {
-                return Err(bad("opencode takes no model: set it in opencode's config".into()));
-            }
-            (Some(_), None) if matches!(agent, Agent::Other(_)) && j.model.is_some() => {
-                return Err(bad("model is for claude and codex: put it in the agent's command".into()));
-            }
-            (Some(p), None) => What::Prompt(p.trim().to_string(), agent, j.model),
-            (None, Some(_)) if j.model.is_some() || j.agent.is_some() => {
-                return Err(bad("agent and model are for a prompt, not a command".into()));
-            }
-            (None, Some(c)) => What::Command(c.trim().to_string()),
-            _ => return Err(bad("give it a prompt or a command (one of them)".into())),
-        };
-        let line = starts.get(jobs.len()).copied().unwrap_or(0);
-        jobs.push(Job { schedule, dir: crate::config::expand(&j.dir), what, enabled: j.enabled, name: j.name, line });
-    }
-    Ok(jobs)
+        (Some(_), None) if matches!(agent, Agent::Other(_)) && j.model.is_some() => {
+            return Err(bad("model is for claude and codex: put it in the agent's command".into()));
+        }
+        (Some(p), None) => What::Prompt(p.trim().to_string(), agent, j.model),
+        (None, Some(_)) if j.model.is_some() || j.agent.is_some() => {
+            return Err(bad("agent and model are for a prompt, not a command".into()));
+        }
+        (None, Some(c)) => What::Command(c.trim().to_string()),
+        _ => return Err(bad("give it a prompt or a command (one of them)".into())),
+    };
+    Ok(Job { schedule, dir: crate::config::expand(&j.dir), what, enabled: j.enabled, name, file: file.to_path_buf() })
 }
 
 /// Job `name` as a file name.
@@ -189,6 +191,17 @@ pub struct Past {
     /// Why it couldn't start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// What it made for you to look at, handed over with `pmux result`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<Output>,
+}
+
+/// A run's result: a page or file it made, or a link to one.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Output {
+    Url(String),
+    File(PathBuf),
 }
 
 /// Runs kept per job; older ones and their logs are dropped.
@@ -201,9 +214,18 @@ impl Run {
         self.pane = p.pane;
         self.past.push(p);
         let extra = self.past.len().saturating_sub(HISTORY);
+        let kept = results_dir();
         for old in self.past.drain(..extra) {
             if let Some(l) = old.log {
                 let _ = std::fs::remove_file(l);
+            }
+            for o in old.results {
+                match o {
+                    Output::File(f) if f.starts_with(&kept) => {
+                        let _ = std::fs::remove_file(f);
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -222,6 +244,40 @@ pub fn closed(runs: &mut HashMap<String, Run>, pane: u32, text: &str) -> Option<
     }
     past.pane = None;
     Some(name.clone())
+}
+
+/// Where text handed over with `pmux result --text` is kept.
+fn results_dir() -> PathBuf {
+    crate::config::state_dir().join("jobs/results")
+}
+
+/// Add a result to the run in terminal `pane`: `what` is a URL or an absolute path, or with
+/// `text` the result itself, kept in a file. The job's name.
+pub fn add_result(runs: &mut HashMap<String, Run>, pane: u32, what: &str, text: bool) -> Result<String, String> {
+    let (name, past) = runs
+        .iter_mut()
+        .find_map(|(n, r)| Some((n, r.past.iter_mut().rev().find(|p| p.pane == Some(pane))?)))
+        .ok_or("not in a job's terminal")?;
+    let out = if text {
+        let dir = results_dir().join(slug(name));
+        let f = dir.join(format!("{}-{}.txt", past.at, past.results.len() + 1));
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&f, what))
+            .map_err(|e| format!("{}: {e}", crate::config::tilde(&f)))?;
+        Output::File(f)
+    } else if what.starts_with("http://") || what.starts_with("https://") {
+        Output::Url(what.to_string())
+    } else {
+        let f = PathBuf::from(what);
+        if !f.is_absolute() || !f.exists() {
+            return Err(format!("no file {what}"));
+        }
+        Output::File(f)
+    };
+    if !past.results.contains(&out) {
+        past.results.push(out);
+    }
+    Ok(name.clone())
 }
 
 fn state_path() -> PathBuf {
@@ -249,70 +305,79 @@ pub fn save_runs(r: &HashMap<String, Run>) {
     }
 }
 
-/// `jobs.toml` with job `name` turned on or off, the rest of the file kept as it is. On is the
+/// Job file `text` with the job turned on or off, the rest of the file kept as it is. On is the
 /// default, so turning a job on drops its `enabled` line.
-pub fn set_enabled(text: &str, name: &str, on: bool) -> Result<String, String> {
-    let mut doc: toml_edit::DocumentMut =
-        text.parse().map_err(|e: toml_edit::TomlError| format!("jobs.toml: {}", e.message()))?;
-    let job = doc
-        .get_mut("job")
-        .and_then(|j| j.as_array_of_tables_mut())
-        .and_then(|a| a.iter_mut().find(|t| t.get("name").and_then(|n| n.as_str()) == Some(name)))
-        .ok_or_else(|| format!("jobs.toml has no job '{name}'"))?;
+pub fn set_enabled(text: &str, on: bool) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.message().to_string())?;
     if on {
-        job.remove("enabled");
+        doc.remove("enabled");
     } else {
-        job.insert("enabled", toml_edit::value(false));
+        doc.insert("enabled", toml_edit::value(false));
     }
     Ok(doc.to_string())
 }
 
-/// A job for `dir` to fill in, appended to `jobs.toml` by "New job here…".
-pub fn template(dir: &str, name: &str) -> String {
+/// A job for `dir` to fill in, the file "New job…" makes.
+pub fn template(dir: &str) -> String {
     format!(
-        "\n[[job]]\nname = \"{name}\"\n# minute hour day month weekday (local time): 08:00 on weekdays\nschedule = \"0 8 * * 1-5\"\ndir = \"{dir}\"\nprompt = \"\"\"\nDescribe the task for the agent here.\n\"\"\"\n# agent = \"codex\"  # claude (default), codex, opencode, or any command taking the prompt last\n# model = \"sonnet\"  # model for the prompt (default: the agent's; claude and codex only)\n# Or instead of a prompt, any shell command:\n# command = \"make check\"\n# enabled = false  # keep it, but don't run it\n"
+        "# A scheduled job, named after this file: pmux runs it in a new tab of its folder, on its schedule, while\n# pmux is open (a run missed while it was closed happens when it opens again). Save to apply.\n\n# minute hour day month weekday (local time): 08:00 on weekdays\nschedule = \"0 8 * * 1-5\"\ndir = \"{dir}\"\nprompt = \"\"\"\nDescribe the task for the agent here.\n\"\"\"\n# agent = \"codex\"  # claude (default), codex, opencode, or any command taking the prompt last\n# model = \"sonnet\"  # model for the prompt (default: the agent's; claude and codex only)\n# Or instead of a prompt, any shell command:\n# command = \"make check\"\n# enabled = false  # keep it, but don't run it\n"
     )
 }
-
-/// What `jobs.toml` starts with.
-pub const HEADER: &str = "# Scheduled jobs: pmux runs each in a new tab of its folder, on its schedule, while pmux is open\n# (a run missed while it was closed happens when it opens again). Save to apply.\n";
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn job(s: &str) -> Result<Job, String> {
+        parse(Path::new("/j/check.toml"), s)
+    }
+
+    #[test]
+    fn results_go_to_the_run_in_the_pane() {
+        let mut runs = HashMap::new();
+        let mut r = Run::default();
+        r.record(Past { at: 1, pane: Some(7), ..Past::default() });
+        r.record(Past { at: 2, pane: Some(9), ..Past::default() });
+        runs.insert("brief".to_string(), r);
+        assert_eq!(add_result(&mut runs, 9, "https://x.org/p", false), Ok("brief".into()));
+        assert_eq!(add_result(&mut runs, 9, "https://x.org/p", false), Ok("brief".into()));
+        assert_eq!(add_result(&mut runs, 9, "/", false), Ok("brief".into()));
+        let past = &runs["brief"].past;
+        assert!(past[0].results.is_empty());
+        assert_eq!(past[1].results, [Output::Url("https://x.org/p".into()), Output::File("/".into())]);
+        assert!(add_result(&mut runs, 9, "/no/such/file", false).is_err());
+        assert!(add_result(&mut runs, 9, "relative.html", false).is_err());
+        assert!(add_result(&mut runs, 3, "https://x.org", false).is_err());
+    }
+
     #[test]
     fn parses_jobs() {
-        let j = parse(
-            "[[job]]\nname = \"check\"\nschedule = \"0 8 * * 1-5\"\ndir = \"/tmp\"\nprompt = \"\"\"\nIt's \\\\ fine\nok\n\"\"\"\n\n[[job]]\nname = \"b\"\nschedule = \"@hourly\"\ndir = \"/tmp\"\ncommand = \"make\"\nenabled = false\n",
-        )
-        .unwrap();
-        assert!(matches!(&j[0].what, What::Prompt(p, Agent::Claude, None) if p == "It's \\ fine\nok"));
-        assert!(j[0].enabled && !j[1].enabled);
-        assert!(matches!(&j[1].what, What::Command(c) if c == "make"));
-        assert_eq!((j[0].line, j[1].line), (0, 9));
+        let j =
+            job("schedule = \"0 8 * * 1-5\"\ndir = \"/tmp\"\nprompt = \"\"\"\nIt's \\\\ fine\nok\n\"\"\"\n").unwrap();
+        assert!(matches!(&j.what, What::Prompt(p, Agent::Claude, None) if p == "It's \\ fine\nok"));
+        assert!(j.enabled && j.name == "check" && j.file == Path::new("/j/check.toml"));
+        let b = job("schedule = \"@hourly\"\ndir = \"/tmp\"\ncommand = \"make\"\nenabled = false\n").unwrap();
+        assert!(!b.enabled && matches!(&b.what, What::Command(c) if c == "make"));
         assert_eq!(quote("/a/it's"), r"'/a/it'\''s'");
-        assert!(parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\n").is_err());
-        assert!(parse("[[job]]\nname=\"x\"\nschedule=\"nope\"\ndir=\"/\"\ncommand=\"a\"\n").is_err());
-        assert!(parse(&format!("{HEADER}{}", template("~/x", "new job"))).is_ok());
-        let m =
-            parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\nprompt=\"hi\"\nmodel=\"sonnet\"\n").unwrap();
-        assert!(matches!(&m[0].what, What::Prompt(_, Agent::Claude, Some(s)) if s == "sonnet"));
-        let job = |extra: &str| parse(&format!("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\n{extra}"));
-        let c = job("prompt=\"hi\"\nagent=\"codex\"\nmodel=\"gpt-5\"\n").unwrap();
-        assert!(matches!(&c[0].what, What::Prompt(_, Agent::Codex, Some(m)) if m == "gpt-5"));
-        assert!(c[0].run("'f'") == "codex --model 'gpt-5' \"$(cat 'f')\"");
-        let o = job("prompt=\"hi\"\nagent=\"opencode\"\n").unwrap();
-        assert!(o[0].run("'f'") == "opencode --prompt \"$(cat 'f')\"");
-        assert!(job("prompt=\"hi\"\nagent=\"opencode\"\nmodel=\"x\"\n").is_err());
-        let g = job("prompt=\"hi\"\nagent=\"gemini -m flash\"\n").unwrap();
-        assert!(g[0].run("'f'") == "gemini -m flash \"$(cat 'f')\"");
-        assert!(job("prompt=\"hi\"\nagent=\"gemini\"\nmodel=\"flash\"\n").is_err());
-        assert!(job("prompt=\"hi\"\nagent=\" \"\n").is_err());
-        assert!(job("command=\"a\"\nagent=\"codex\"\n").is_err());
-        assert!(
-            parse("[[job]]\nname=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\ncommand=\"a\"\nmodel=\"sonnet\"\n").is_err()
-        );
+        assert!(job("schedule=\"@daily\"\ndir=\"/\"\n").is_err());
+        assert!(job("schedule=\"nope\"\ndir=\"/\"\ncommand=\"a\"\n").is_err());
+        assert!(job("name=\"x\"\nschedule=\"@daily\"\ndir=\"/\"\ncommand=\"a\"\n").is_err());
+        assert!(job(&template("~/x")).is_ok());
+        let with = |extra: &str| job(&format!("schedule=\"@daily\"\ndir=\"/\"\n{extra}"));
+        let m = with("prompt=\"hi\"\nmodel=\"sonnet\"\n").unwrap();
+        assert!(matches!(&m.what, What::Prompt(_, Agent::Claude, Some(s)) if s == "sonnet"));
+        let c = with("prompt=\"hi\"\nagent=\"codex\"\nmodel=\"gpt-5\"\n").unwrap();
+        assert!(matches!(&c.what, What::Prompt(_, Agent::Codex, Some(m)) if m == "gpt-5"));
+        assert!(c.run("'f'") == "codex --model 'gpt-5' \"$(cat 'f')\"");
+        let o = with("prompt=\"hi\"\nagent=\"opencode\"\n").unwrap();
+        assert!(o.run("'f'") == "opencode --prompt \"$(cat 'f')\"");
+        assert!(with("prompt=\"hi\"\nagent=\"opencode\"\nmodel=\"x\"\n").is_err());
+        let g = with("prompt=\"hi\"\nagent=\"gemini -m flash\"\n").unwrap();
+        assert!(g.run("'f'") == "gemini -m flash \"$(cat 'f')\"");
+        assert!(with("prompt=\"hi\"\nagent=\"gemini\"\nmodel=\"flash\"\n").is_err());
+        assert!(with("prompt=\"hi\"\nagent=\" \"\n").is_err());
+        assert!(with("command=\"a\"\nagent=\"codex\"\n").is_err());
+        assert!(with("command=\"a\"\nmodel=\"sonnet\"\n").is_err());
 
         let mut r = Run::default();
         for at in 0..HISTORY as i64 + 2 {
@@ -320,10 +385,10 @@ mod tests {
         }
         assert_eq!((r.past.len(), r.past[0].at, r.last, r.pane), (HISTORY, 2, HISTORY as i64 + 1, Some(51)));
 
-        let t = "# top\n[[job]]\nname = \"a\" # keep\nschedule = \"@daily\"\ndir = \"/\"\ncommand = \"x\"\n";
-        let off = set_enabled(t, "a", false).unwrap();
-        assert!(off.starts_with("# top\n") && off.contains("# keep") && !parse(&off).unwrap()[0].enabled);
-        assert_eq!(set_enabled(&off, "a", true).unwrap(), t);
-        assert!(set_enabled(t, "b", true).is_err());
+        let t = "# top\nschedule = \"@daily\" # keep\ndir = \"/\"\ncommand = \"x\"\n";
+        let off = set_enabled(t, false).unwrap();
+        assert!(off.starts_with("# top\n") && off.contains("# keep") && !job(&off).unwrap().enabled);
+        assert_eq!(set_enabled(&off, true).unwrap(), t);
+        assert!(set_enabled("= x", true).is_err());
     }
 }
