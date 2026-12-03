@@ -216,7 +216,7 @@ impl App {
         }
         if self.jobs_rect().contains(x, y) && edge.is_none() {
             match b {
-                MouseButton::Left => self.jobs_click(y),
+                MouseButton::Left => self.jobs_click(x, y),
                 MouseButton::Right if free => self.jobs_menu(y, x),
                 _ => {}
             }

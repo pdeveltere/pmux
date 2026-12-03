@@ -111,6 +111,8 @@ impl App {
                 }
                 Reply::ok("")
             }
+            ["result", "--text", text @ ..] if !text.is_empty() => self.api_result(me, &text.join(" "), true),
+            ["result", what] => self.api_result(me, what, false),
             ["title", text @ ..] if !text.is_empty() => match me.and_then(|id| self.panes.get_mut(&id)) {
                 Some(p) => {
                     p.title = Some(text.join(" "));

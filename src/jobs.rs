@@ -191,6 +191,17 @@ pub struct Past {
     /// Why it couldn't start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// What it made for you to look at, handed over with `pmux result`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<Output>,
+}
+
+/// A run's result: a page or file it made, or a link to one.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Output {
+    Url(String),
+    File(PathBuf),
 }
 
 /// Runs kept per job; older ones and their logs are dropped.
@@ -203,9 +214,18 @@ impl Run {
         self.pane = p.pane;
         self.past.push(p);
         let extra = self.past.len().saturating_sub(HISTORY);
+        let kept = results_dir();
         for old in self.past.drain(..extra) {
             if let Some(l) = old.log {
                 let _ = std::fs::remove_file(l);
+            }
+            for o in old.results {
+                match o {
+                    Output::File(f) if f.starts_with(&kept) => {
+                        let _ = std::fs::remove_file(f);
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -224,6 +244,40 @@ pub fn closed(runs: &mut HashMap<String, Run>, pane: u32, text: &str) -> Option<
     }
     past.pane = None;
     Some(name.clone())
+}
+
+/// Where text handed over with `pmux result --text` is kept.
+fn results_dir() -> PathBuf {
+    crate::config::state_dir().join("jobs/results")
+}
+
+/// Add a result to the run in terminal `pane`: `what` is a URL or an absolute path, or with
+/// `text` the result itself, kept in a file. The job's name.
+pub fn add_result(runs: &mut HashMap<String, Run>, pane: u32, what: &str, text: bool) -> Result<String, String> {
+    let (name, past) = runs
+        .iter_mut()
+        .find_map(|(n, r)| Some((n, r.past.iter_mut().rev().find(|p| p.pane == Some(pane))?)))
+        .ok_or("not in a job's terminal")?;
+    let out = if text {
+        let dir = results_dir().join(slug(name));
+        let f = dir.join(format!("{}-{}.txt", past.at, past.results.len() + 1));
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&f, what))
+            .map_err(|e| format!("{}: {e}", crate::config::tilde(&f)))?;
+        Output::File(f)
+    } else if what.starts_with("http://") || what.starts_with("https://") {
+        Output::Url(what.to_string())
+    } else {
+        let f = PathBuf::from(what);
+        if !f.is_absolute() || !f.exists() {
+            return Err(format!("no file {what}"));
+        }
+        Output::File(f)
+    };
+    if !past.results.contains(&out) {
+        past.results.push(out);
+    }
+    Ok(name.clone())
 }
 
 fn state_path() -> PathBuf {
@@ -276,6 +330,24 @@ mod tests {
 
     fn job(s: &str) -> Result<Job, String> {
         parse(Path::new("/j/check.toml"), s)
+    }
+
+    #[test]
+    fn results_go_to_the_run_in_the_pane() {
+        let mut runs = HashMap::new();
+        let mut r = Run::default();
+        r.record(Past { at: 1, pane: Some(7), ..Past::default() });
+        r.record(Past { at: 2, pane: Some(9), ..Past::default() });
+        runs.insert("brief".to_string(), r);
+        assert_eq!(add_result(&mut runs, 9, "https://x.org/p", false), Ok("brief".into()));
+        assert_eq!(add_result(&mut runs, 9, "https://x.org/p", false), Ok("brief".into()));
+        assert_eq!(add_result(&mut runs, 9, "/", false), Ok("brief".into()));
+        let past = &runs["brief"].past;
+        assert!(past[0].results.is_empty());
+        assert_eq!(past[1].results, [Output::Url("https://x.org/p".into()), Output::File("/".into())]);
+        assert!(add_result(&mut runs, 9, "/no/such/file", false).is_err());
+        assert!(add_result(&mut runs, 9, "relative.html", false).is_err());
+        assert!(add_result(&mut runs, 3, "https://x.org", false).is_err());
     }
 
     #[test]

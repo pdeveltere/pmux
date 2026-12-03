@@ -1,9 +1,11 @@
 //! Jobs panel (on the right, below the file explorer): scheduled jobs, one file each in
 //! `~/.pmux/jobs/`, by file name. A job whose time has come runs in a new tab of its
 //! folder without taking you there; a run missed while pmux was closed happens when it opens.
-use super::{item, sep, Action, App, Ev, Tree, R};
+use super::links::{is_web_page, Link};
+use super::{item, sep, Action, App, Ev, Tree, TreeRow, LINK_PT, R};
+use crate::api::Reply;
 use crate::cron;
-use crate::jobs::{self, Job, Past, Run};
+use crate::jobs::{self, Job, Output, Past, Run};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -118,7 +120,7 @@ impl App {
             Ok(id) => (Some(id), None),
             Err(e) => (None, Some(e)),
         };
-        self.job_runs.entry(name).or_default().record(Past { at: cron::now(), pane, error, log: None });
+        self.job_runs.entry(name).or_default().record(Past { at: cron::now(), pane, error, ..Past::default() });
         jobs::save_runs(&self.job_runs);
         self.jobs_next = self.jobs_due_next();
         self.dirty = true;
@@ -154,6 +156,51 @@ impl App {
             jobs::save_runs(&self.job_runs);
             self.dirty = true;
         }
+    }
+
+    /// `pmux result` from terminal `me`: add a result to the job run in it.
+    pub(super) fn api_result(&mut self, me: Option<u32>, what: &str, text: bool) -> Reply {
+        let Some(me) = me else { return Reply::err("not inside a pmux pane") };
+        match jobs::add_result(&mut self.job_runs, me, what, text) {
+            Ok(_) => {
+                jobs::save_runs(&self.job_runs);
+                self.dirty = true;
+                Reply::ok("")
+            }
+            Err(e) => Reply::err(e),
+        }
+    }
+
+    /// Open what job `i`'s run `k` made: pages and links in the browser, other files in an
+    /// editor tab.
+    pub(super) fn open_results(&mut self, i: usize, k: usize) {
+        let Some(p) = self.job_past(i).get(k).cloned() else { return };
+        if p.results.is_empty() {
+            return self.say(format!("{} at {}: no result", self.jobs[i].name, cron::when(p.at, cron::now())));
+        }
+        for o in p.results {
+            match o {
+                Output::Url(u) => self.open_link(Link::Url(u)),
+                Output::File(f) if !f.exists() => self.say(format!("{} is gone", crate::config::tilde(&f))),
+                Output::File(f) if f.is_dir() || is_web_page(&f) => {
+                    self.open_link(Link::File { path: f, line: None, col: None });
+                }
+                Output::File(f) => {
+                    let view = self.job_view(&self.jobs[i].dir);
+                    self.open_file_at(&view, &f);
+                }
+            }
+        }
+    }
+
+    /// The run whose results row `row` shows, if it has any: a run's own, a job's last run's.
+    pub fn row_results(&self, row: &JobRow) -> Option<(usize, usize)> {
+        let (i, k) = match *row {
+            JobRow::Job(i) => (i, self.job_past(i).len().checked_sub(1)?),
+            JobRow::Run(i, k) => (i, k),
+            _ => return None,
+        };
+        (!self.job_past(i).get(k)?.results.is_empty()).then_some((i, k))
     }
 
     /// Job `i`'s past runs, oldest first.
@@ -200,6 +247,12 @@ impl App {
         Tree { top, ..t }
     }
 
+    /// The result mark of jobs row `t`, at the row's right end.
+    pub fn jobs_result_icon(&self, t: &TreeRow) -> R {
+        let w = self.px(LINK_PT);
+        R { x: t.right - w, w, ..t.bg }
+    }
+
     /// Is (x, y) on the line between the explorer and the jobs panel?
     pub(super) fn jobs_edge_at(&self, x: f32, y: f32) -> bool {
         let (a, f) = (self.jobs_rect(), self.files_rect());
@@ -229,10 +282,17 @@ impl App {
             .filter(|&i| matches!(rows[i], JobRow::Job(_) | JobRow::Run(..) | JobRow::Empty))
     }
 
-    /// Left click: a job shows or hides its runs, a double click opens its file; a run shows its
-    /// terminal, or what it showed when it closed; the empty panel makes a job.
-    pub(super) fn jobs_click(&mut self, y: f32) {
+    /// Left click: a result mark opens that run's result; a job shows or hides its runs, a
+    /// double click opens its file; a run shows its terminal, or what it showed when it closed;
+    /// the empty panel makes a job.
+    pub(super) fn jobs_click(&mut self, x: f32, y: f32) {
         let rows = self.job_rows();
+        if let Some(row) = self.job_row_at(y) {
+            let mark = self.jobs_result_icon(&self.jobs_tree(rows.len()).row(0, row));
+            if let Some((i, k)) = self.row_results(&rows[row]).filter(|_| x >= mark.x - self.px(4.0)) {
+                return self.open_results(i, k);
+            }
+        }
         match self.job_row_at(y).map(|i| rows[i].clone()) {
             Some(JobRow::Job(i)) => {
                 let now = Instant::now();
@@ -263,6 +323,9 @@ impl App {
         if let Some(JobRow::Job(i)) = self.job_row_at(y).map(|i| rows[i].clone()) {
             let name = self.jobs[i].name.clone();
             let on = self.jobs[i].enabled;
+            if let Some((i, k)) = self.row_results(&JobRow::Job(i)) {
+                items.extend([item("Open last result", Action::OpenResults(i, k)), sep()]);
+            }
             items.push(item("Run now", Action::RunJob(name.clone())));
             if let Some(id) = self.job_pane(&name) {
                 items.push(item("Show last run", Action::ShowPane(id)));
@@ -270,6 +333,9 @@ impl App {
             items.extend([sep(), item(if on { "Disable" } else { "Enable" }, Action::EnableJob(name, !on))]);
             items.extend([sep(), item("Edit job", Action::EditJob(self.jobs[i].file.clone()))]);
         } else if let Some(JobRow::Run(i, k)) = self.job_row_at(y).map(|i| rows[i].clone()) {
+            if self.row_results(&JobRow::Run(i, k)).is_some() {
+                items.push(item("Open result", Action::OpenResults(i, k)));
+            }
             items.push(item("Show", Action::ShowRun(i, k)));
             items.push(item("Run job now", Action::RunJob(self.jobs[i].name.clone())));
         } else {

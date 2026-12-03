@@ -132,6 +132,7 @@ impl App {
             Action::ShowPane(id) => self.show_pane(id),
             Action::EditJob(f) => self.open_jobs_file(&f),
             Action::ShowRun(i, k) => self.show_run(i, k),
+            Action::OpenResults(i, k) => self.open_results(i, k),
             Action::NewJob(d) => self.new_job(&d),
             Action::Sep => {}
         }

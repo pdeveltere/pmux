@@ -246,10 +246,10 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
                 if let Some(c) = bg {
                     p.rect(r, c);
                 }
-                // The last run's state on the right, while its tab is open.
-                let mut end = t.right;
+                // The last run's result and, while its tab is open, its state on the right.
+                let mut end = result_mark(app, p, &rows[i], &t);
                 if let Some(st) = pane.and_then(|id| app.panes[&id].state()) {
-                    p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(th().sidebar));
+                    p.state_mark(end - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(th().sidebar));
                     end -= dd + app.px(8.0);
                 }
                 let next = match app.job_next(j) {
@@ -268,13 +268,13 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
                 if let Some(c) = bg {
                     p.rect(r, c);
                 }
-                let mut end = t.right;
+                let mut end = result_mark(app, p, &rows[i], &t);
                 if let Some(st) = pane.and_then(|id| app.panes[&id].state()) {
-                    p.state_mark(t.right - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(th().sidebar));
+                    p.state_mark(end - dd / 2.0, r.y + r.h / 2.0, dd, st, bg.unwrap_or(th().sidebar));
                     end -= dd + app.px(8.0);
                 } else if run.error.is_some() {
                     end = p.text_right("failed", end, r, 11.0, th().behind, false) - app.px(8.0);
-                } else if pane.is_none() && run.log.is_none() {
+                } else if pane.is_none() && run.log.is_none() && run.results.is_empty() {
                     end = p.text_right("no log", end, r, 11.0, th().faint, false) - app.px(8.0);
                 }
                 let x = left + app.px(12.0);
@@ -284,6 +284,17 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
             }
         }
     }
+}
+
+/// A jobs row's result mark, at its right end, when its run handed over a result. Where the
+/// rest of the row ends.
+fn result_mark(app: &App, p: &mut Painter, row: &JobRow, t: &TreeRow) -> f32 {
+    if app.row_results(row).is_none() {
+        return t.right;
+    }
+    let r = app.jobs_result_icon(t);
+    p.icon_pt(&icons::ARROW_UP_RIGHT, r, th().accent, crate::app::LINK_PT);
+    r.x - app.px(8.0)
 }
 
 fn folder(open: bool) -> &'static Icon {

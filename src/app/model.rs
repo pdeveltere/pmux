@@ -274,6 +274,8 @@ pub enum Action {
     ShowPane(u32),
     /// Show a job's past run: (index into `App::jobs`, into its runs).
     ShowRun(usize, usize),
+    /// Open what a job's run made: (index into `App::jobs`, into its runs).
+    OpenResults(usize, usize),
     /// Open this job file.
     EditJob(PathBuf),
     /// Make a job file for this folder.
