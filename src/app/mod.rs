@@ -189,7 +189,7 @@ pub struct App {
     /// Status bar panel button under the mouse.
     pub status_hover: Option<Panel>,
     /// The sidebar header's + (new workspace at ~) is under the mouse.
-    pub plus_hover: bool,
+    pub plus_hover: Option<Panel>,
     /// Left and right dock widths, logical px.
     pub dock_w: [f32; 2],
     pub sel: usize,
@@ -363,7 +363,7 @@ impl App {
             jobs_open: HashSet::new(),
             jobs_watcher: watch::Watcher::new(tx.clone(), jobs::changed),
             status_hover: None,
-            plus_hover: false,
+            plus_hover: None,
             dock_w: [SIDEBAR_W, FILES_W],
             sel: 0,
             hover: None,

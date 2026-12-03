@@ -297,6 +297,18 @@ fn panel_header(app: &App, p: &mut Painter, r: R, title: &str, focused: bool) {
     }
 }
 
+/// A panel header's + button at `r`, lit while hovered.
+fn header_plus(app: &App, p: &mut Painter, r: R, panel: Panel) {
+    if r.h <= 0.0 {
+        return;
+    }
+    let on = app.plus_hover == Some(panel);
+    if on {
+        p.rect(r, th().band_hover);
+    }
+    p.text_centered("+", r, 15.0, if on { th().text } else { th().muted });
+}
+
 /// A one-line field's contents: `text` from 8px in (`hint`, faint, while it's empty), then the
 /// caret when `caret` is set: that far in from the field's top and bottom.
 fn field_text(app: &App, p: &mut Painter, f: R, text: &str, hint: &str, caret: Option<f32>) {

@@ -1,6 +1,6 @@
 //! Mouse: hover state and cursor shape, clicks, panel resizing, row drags, the wheel.
 use super::pane::MouseKind;
-use super::{App, Drag, Edge, Row, TabHit};
+use super::{App, Drag, Edge, Panel, Row, TabHit};
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
@@ -92,7 +92,7 @@ impl App {
 
     /// What's under the mouse: hovered rows/buttons and the cursor shape.
     fn update_hover(&mut self, x: f32, y: f32) {
-        let (mut hover, mut tab, mut file, mut agent, mut job, mut plus) = (None, None, None, None, None, false);
+        let (mut hover, mut tab, mut file, mut agent, mut job, mut plus) = (None, None, None, None, None, None);
         let button = self.panel_button_at(x, y).map(|(p, _)| p);
         let mut icon = CursorIcon::Default;
         let mut link = None;
@@ -101,6 +101,8 @@ impl App {
                 icon = CursorIcon::Pointer;
             } else if let Some(e) = self.edge_at(x, y) {
                 icon = if matches!(e, Edge::Dock(_)) { CursorIcon::ColResize } else { CursorIcon::RowResize };
+            } else if self.jobs_plus().contains(x, y) {
+                plus = Some(Panel::Jobs);
             } else if self.jobs_rect().contains(x, y) {
                 job = self.job_row_at(y);
             } else if self.files_rect().contains(x, y) {
@@ -109,14 +111,14 @@ impl App {
             } else if self.agents_rect().contains(x, y) {
                 agent = self.agent_row_at(y);
             } else if self.sidebar_plus().contains(x, y) {
-                plus = true;
+                plus = Some(Panel::Sidebar);
             } else if self.sidebar_rect().contains(x, y) {
                 hover = self.sidebar_row_at(y);
             } else if let Some(pr) = self.pane_body_at(x, y) {
                 icon = self.pane_cursor(pr.id, x, y);
             }
             tab = self.tab_at(x, y);
-            if plus || hover.is_some() || file.is_some() || tab.is_some() || agent.is_some() || job.is_some() {
+            if plus.is_some() || hover.is_some() || file.is_some() || tab.is_some() || agent.is_some() || job.is_some() {
                 icon = CursorIcon::Pointer;
             }
         }

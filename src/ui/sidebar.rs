@@ -8,13 +8,7 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
     }
     panel_header(app, p, app.sidebar_header(), "Workspaces", app.focus == Focus::Sidebar);
     // + opens a new workspace at ~.
-    let plus = app.sidebar_plus();
-    if plus.h > 0.0 {
-        if app.plus_hover {
-            p.rect(plus, th().band_hover);
-        }
-        p.text_centered("+", plus, 15.0, if app.plus_hover { th().text } else { th().muted });
-    }
+    header_plus(app, p, app.sidebar_plus(), Panel::Sidebar);
     let rows = app.rows();
     let flat = app.flat();
     let tree = app.sidebar_tree(rows.len());
@@ -207,6 +201,8 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
         return;
     }
     panel_header(app, p, app.jobs_header(), "Jobs", false);
+    // + makes a job in the current folder.
+    header_plus(app, p, app.jobs_plus(), Panel::Jobs);
     let rows = app.job_rows();
     let tree = app.jobs_tree(rows.len());
     let now = crate::cron::now();

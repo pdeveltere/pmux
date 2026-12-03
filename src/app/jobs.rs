@@ -237,6 +237,11 @@ impl App {
         self.header_of(self.jobs_content())
     }
 
+    /// The + (new job here) at the right end of the jobs header.
+    pub fn jobs_plus(&self) -> R {
+        self.header_plus(self.jobs_header())
+    }
+
     /// The panel's rows, scrolled by `jobs_top`.
     pub fn jobs_tree(&self, len: usize) -> Tree {
         let t = self.make_tree(self.below_header(self.jobs_content()), 0, len);
@@ -268,6 +273,9 @@ impl App {
     /// double click opens its file; a run shows its terminal, or what it showed when it closed;
     /// the empty panel makes a job.
     pub(super) fn jobs_click(&mut self, x: f32, y: f32) {
+        if self.jobs_plus().contains(x, y) {
+            return self.new_job(&self.here());
+        }
         let rows = self.job_rows();
         if let Some(row) = self.job_row_at(y) {
             let mark = self.jobs_result_icon(&self.jobs_tree(rows.len()).row(0, row));
