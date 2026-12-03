@@ -3,7 +3,9 @@ use super::*;
 
 /// Sidebar: the folder tree and git folders' worktrees, drawn like the explorer (Zed's project panel).
 pub(super) fn sidebar(app: &App, p: &mut Painter) {
-    panel(app, p, app.sidebar_rect(), true);
+    if !dock_panel(app, p, Panel::Sidebar) {
+        return;
+    }
     panel_header(app, p, app.sidebar_header(), "Workspaces", app.focus == Focus::Sidebar);
     // + opens a new workspace at ~.
     let plus = app.sidebar_plus();
@@ -120,20 +122,15 @@ pub(super) fn sidebar(app: &App, p: &mut Painter) {
             p.rect(R { x: t.icon.x, y, w: t.bg.x + t.bg.w - t.icon.x, h: thick }, th().accent);
         }
     }
-    agents(app, p);
 }
 
 /// Agents panel, under the workspace tree: Needs you / Done / Working / Idle sections.
 pub(super) fn agents(app: &App, p: &mut Painter) {
-    let area = app.agents_rect();
-    if area.h <= 0.0 {
+    if !dock_panel(app, p, Panel::Agents) {
         return;
     }
-    let line = app.hairline();
-    p.rect(R { h: line, ..area }, th().border);
     let rows = app.agent_rows();
-    let header = app.agents_header();
-    panel_header(app, p, R { y: header.y + line, h: header.h - line, ..header }, "Agents", false);
+    panel_header(app, p, app.agents_header(), "Agents", false);
     let tree = app.agents_tree(rows.len());
     if rows.is_empty() {
         let r = R { y: tree.area.y, h: tree.row_h(), ..tree.area };
@@ -206,18 +203,10 @@ pub(super) fn agents(app: &App, p: &mut Painter) {
 /// Jobs panel, on the right below the explorer: the scheduled jobs, with when they run
 /// next and their last run's state; an open job's past runs under it.
 pub(super) fn jobs(app: &App, p: &mut Painter) {
-    let area = app.jobs_rect();
-    if area.h <= 0.0 || area.w <= 0.0 {
+    if !dock_panel(app, p, Panel::Jobs) {
         return;
     }
-    panel(app, p, area, false);
-    let line = app.hairline();
-    let mut header = app.jobs_header();
-    if app.files_rect().h > 0.0 {
-        p.rect(R { h: line, ..area }, th().border);
-        header = R { y: header.y + line, h: header.h - line, ..header };
-    }
-    panel_header(app, p, header, "Jobs", false);
+    panel_header(app, p, app.jobs_header(), "Jobs", false);
     let rows = app.job_rows();
     let tree = app.jobs_tree(rows.len());
     let now = crate::cron::now();
@@ -296,9 +285,10 @@ fn folder(open: bool) -> &'static Icon {
 
 /// File explorer on the right: the same tree as the sidebar, with file-type icons and git status colors.
 pub(super) fn files(app: &App, p: &mut Painter) {
-    let fr = app.files_rect();
-    let Some(e) = app.explorer().filter(|_| fr.w > 0.0) else { return };
-    panel(app, p, fr, false);
+    let Some(e) = app.explorer() else { return };
+    if !dock_panel(app, p, Panel::Files) {
+        return;
+    }
     panel_header(app, p, app.files_header(), "Files", app.focus == Focus::Files);
     let levels: Vec<usize> = e.entries.iter().map(|en| en.depth).collect();
     let focused = app.focus == Focus::Files;

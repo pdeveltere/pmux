@@ -3,12 +3,10 @@
 use super::{App, State, Tree, R};
 use std::time::{Duration, Instant};
 
-/// Default share of the sidebar's height the agents panel takes.
+/// Default share of its dock's height the agents panel takes (as does the jobs panel).
 pub const AGENTS_SHARE: f32 = 0.4;
 /// Closed tabs listed under "Recently closed" (⌘⇧T reaches older ones).
 const CLOSED_SHOWN: usize = 10;
-/// How close to the panel's top edge the mouse grabs it.
-const EDGE_GRAB: f32 = 3.0;
 
 /// A section of the agents panel, most urgent first.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -133,41 +131,13 @@ impl App {
 
     // ---- geometry ----
 
-    /// The agents panel: the bottom of the sidebar, below the workspace tree.
-    pub fn agents_rect(&self) -> R {
-        let c = self.sidebar_content();
-        if !self.show_agents {
-            return R { y: c.y + c.h, h: 0.0, ..c };
-        }
-        // Each side keeps at least its header and one row.
-        let min = self.px(super::PANEL_HEADER_H + super::ROW_H);
-        let h = (c.h * self.agents_share).round().clamp(min.min(c.h), (c.h - min).max(min.min(c.h)));
-        R { y: c.y + c.h - h, h, ..c }
-    }
-
-    /// Is (x, y) on the line between the workspace tree and the agents panel?
-    pub(super) fn agents_edge_at(&self, x: f32, y: f32) -> bool {
-        let a = self.agents_rect();
-        a.h > 0.0 && x >= a.x && x < a.x + a.w && (y - a.y).abs() <= self.px(EDGE_GRAB)
-    }
-
-    /// Drag the panel's top edge to screen y.
-    pub(super) fn resize_agents(&mut self, y: f32) {
-        let c = self.sidebar_content();
-        if c.h > 0.0 {
-            self.agents_share = ((c.y + c.h - y) / c.h).clamp(0.0, 1.0);
-            let len = self.agent_rows().len();
-            self.agents_top = self.agents_tree(len).top;
-        }
-    }
-
     pub fn agents_header(&self) -> R {
-        self.header_of(self.agents_rect())
+        self.header_of(self.panel_content(super::Panel::Agents))
     }
 
     /// The panel's rows, scrolled by `agents_top`.
     pub fn agents_tree(&self, len: usize) -> Tree {
-        let t = self.make_tree(self.below_header(self.agents_rect()), 0, len);
+        let t = self.make_tree(self.below_header(self.panel_content(super::Panel::Agents)), 0, len);
         let top = self.agents_top.min(len.saturating_sub(t.capacity()));
         Tree { top, ..t }
     }
