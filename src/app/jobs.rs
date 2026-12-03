@@ -193,14 +193,14 @@ impl App {
         }
     }
 
-    /// The run whose results row `row` shows, if it has any: a run's own, a job's last run's.
+    /// The run whose results row `row` shows, if there is one: a run's own; for a job, its
+    /// newest run with a result (a job that runs often mostly has nothing new to show).
     pub fn row_results(&self, row: &JobRow) -> Option<(usize, usize)> {
-        let (i, k) = match *row {
-            JobRow::Job(i) => (i, self.job_past(i).len().checked_sub(1)?),
-            JobRow::Run(i, k) => (i, k),
-            _ => return None,
-        };
-        (!self.job_past(i).get(k)?.results.is_empty()).then_some((i, k))
+        match *row {
+            JobRow::Job(i) => self.job_past(i).iter().rposition(|p| !p.results.is_empty()).map(|k| (i, k)),
+            JobRow::Run(i, k) => (!self.job_past(i).get(k)?.results.is_empty()).then_some((i, k)),
+            _ => None,
+        }
     }
 
     /// Job `i`'s past runs, oldest first.
