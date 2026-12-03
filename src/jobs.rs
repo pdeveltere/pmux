@@ -284,6 +284,13 @@ pub fn add_result(runs: &mut HashMap<String, Run>, pane: u32, what: &str, text: 
     Ok(name.clone())
 }
 
+/// Drop job `name`'s runs, with the logs and text results kept for them.
+pub fn forget(runs: &mut HashMap<String, Run>, name: &str) {
+    runs.remove(name);
+    let _ = std::fs::remove_dir_all(crate::config::state_dir().join("jobs/logs").join(slug(name)));
+    let _ = std::fs::remove_dir_all(results_dir().join(slug(name)));
+}
+
 fn state_path() -> PathBuf {
     crate::config::state_dir().join("jobs.json")
 }

@@ -144,6 +144,7 @@ impl App {
             Action::EnableJob(name, on) => self.enable_job(&name, on),
             Action::ShowPane(id) => self.show_pane(id),
             Action::EditJob(f) => self.open_jobs_file(&f),
+            Action::DeleteJob(name) => self.delete_job(&name),
             Action::ShowRun(i, k) => self.show_run(i, k),
             Action::OpenResults(i, k) => self.open_results(i, k),
             Action::NewJob(d) => self.new_job(&d),

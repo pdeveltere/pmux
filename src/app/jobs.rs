@@ -312,8 +312,12 @@ impl App {
             if let Some(id) = self.job_pane(&name) {
                 items.push(item("Show last run", Action::ShowPane(id)));
             }
-            items.extend([sep(), item(if on { "Disable" } else { "Enable" }, Action::EnableJob(name, !on))]);
-            items.extend([sep(), item("Edit job", Action::EditJob(self.jobs[i].file.clone()))]);
+            items.extend([sep(), item(if on { "Disable" } else { "Enable" }, Action::EnableJob(name.clone(), !on))]);
+            items.extend([
+                sep(),
+                item("Edit job", Action::EditJob(self.jobs[i].file.clone())),
+                item("Delete job", Action::DeleteJob(name)),
+            ]);
         } else if let Some(JobRow::Run(i, k)) = self.job_row_at(y).map(|i| rows[i].clone()) {
             if self.row_results(&JobRow::Run(i, k)).is_some() {
                 items.push(item("Open result", Action::OpenResults(i, k)));
@@ -365,6 +369,19 @@ impl App {
         }
         self.reload_jobs();
         self.say(format!("job {name} {}", if on { "on" } else { "off" }));
+    }
+
+    /// Move job `name`'s file to the Trash and forget its runs, with their logs and results.
+    pub(super) fn delete_job(&mut self, name: &str) {
+        let Some(p) = self.jobs.iter().find(|j| j.name == name).map(|j| j.file.clone()) else { return };
+        if let Err(e) = crate::platform::trash(&p) {
+            return self.say(format!("couldn't trash {}: {e}", crate::config::tilde(&p)));
+        }
+        jobs::forget(&mut self.job_runs, name);
+        jobs::save_runs(&self.job_runs);
+        self.jobs_open.remove(name);
+        self.reload_jobs();
+        self.say(format!("job {name} moved to Trash"));
     }
 
     /// The folder a job made from the panel is for: the one you're looking at.
