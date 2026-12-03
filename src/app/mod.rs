@@ -124,6 +124,12 @@ impl Panel {
         self as usize
     }
 
+    /// Jobs and Files take their whole dock: showing one hides the dock's other panels, and
+    /// showing another panel there hides it.
+    pub fn full_dock(self) -> bool {
+        matches!(self, Panel::Jobs | Panel::Files)
+    }
+
     pub fn default_side(self) -> Side {
         match self {
             Panel::Sidebar | Panel::Agents => Side::Left,
@@ -709,7 +715,8 @@ impl App {
     fn toggle_sidebar_focus(&mut self) {
         self.focus =
             if self.focus == Focus::Sidebar && self.focused().is_some() { Focus::Panes } else { Focus::Sidebar };
-        if self.focus == Focus::Sidebar {
+        if self.focus == Focus::Sidebar && !self.show_sidebar {
+            self.claim_dock(Panel::Sidebar);
             self.show_sidebar = true;
         }
     }
@@ -727,6 +734,9 @@ impl App {
     /// Hide `p` if it's shown, else show it.
     pub(super) fn toggle_panel(&mut self, p: Panel) {
         let on = !self.panel_shown(p);
+        if on {
+            self.claim_dock(p);
+        }
         match p {
             Panel::Sidebar => {
                 self.show_sidebar = on;
@@ -750,6 +760,16 @@ impl App {
             }
             Panel::Files if on => self.show_files_panel(),
             Panel::Files => self.hide_files(),
+        }
+    }
+
+    /// Make room for `p` on its dock: a full-dock panel hides the dock's other panels, any other
+    /// panel hides the dock's full-dock one.
+    pub(super) fn claim_dock(&mut self, p: Panel) {
+        for q in self.docked(self.side_of(p)) {
+            if q != p && (p.full_dock() || q.full_dock()) {
+                self.toggle_panel(q);
+            }
         }
     }
 
