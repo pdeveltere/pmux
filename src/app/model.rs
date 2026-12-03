@@ -278,6 +278,8 @@ pub enum Action {
     EditJobs(Option<usize>),
     /// Add a job for this folder to `jobs.toml`.
     NewJob(PathBuf),
+    /// A git panel action.
+    Git(super::GitAction),
     Sep,
 }
 

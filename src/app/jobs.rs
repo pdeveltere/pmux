@@ -199,7 +199,7 @@ impl App {
 
     /// Is (x, y) on the line between the explorer and the jobs panel?
     pub(super) fn jobs_edge_at(&self, x: f32, y: f32) -> bool {
-        let (a, f) = (self.jobs_rect(), self.files_rect());
+        let (a, f) = (self.jobs_rect(), self.top_rect());
         a.h > 0.0 && f.h > 0.0 && x >= a.x && x < a.x + a.w && (y - a.y).abs() <= self.px(3.0)
     }
 
@@ -360,7 +360,7 @@ impl App {
     }
 
     /// Open file `p` in an editor tab of `view` and go there, at 0-based `line` (shown at the top).
-    fn open_file_at(&mut self, view: &Path, p: &Path, line: Option<usize>) {
+    pub(super) fn open_file_at(&mut self, view: &Path, p: &Path, line: Option<usize>) {
         let view = view.to_path_buf();
         match self.open_file_in(&view, p) {
             Ok(id) => {

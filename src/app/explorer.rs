@@ -42,6 +42,9 @@ impl App {
         if self.show_files {
             return;
         }
+        if self.show_git {
+            self.hide_git();
+        }
         self.show_files = true;
         if let Some(e) = self.explorer_mut() {
             e.rebuild();

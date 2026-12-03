@@ -94,6 +94,7 @@ impl App {
     /// What's under the mouse: hovered rows/buttons and the cursor shape.
     fn update_hover(&mut self, x: f32, y: f32) {
         let (mut hover, mut tab, mut file, mut agent, mut job, mut plus) = (None, None, None, None, None, false);
+        let mut git = None;
         let button = self.panel_button_at(x, y);
         let mut icon = CursorIcon::Default;
         let mut link = None;
@@ -106,6 +107,11 @@ impl App {
                 icon = CursorIcon::RowResize;
             } else if self.jobs_rect().contains(x, y) {
                 job = self.job_row_at(y);
+            } else if self.git_rect().contains(x, y) {
+                git = self.git_hit(x, y);
+                if matches!(git, Some(super::GitHit::Msg)) {
+                    icon = CursorIcon::Text;
+                }
             } else if self.files_rect().contains(x, y) {
                 file = self.files_row_at(y);
                 link = self.files_link_at(x, y);
@@ -119,9 +125,21 @@ impl App {
                 icon = self.pane_cursor(pr.id, x, y);
             }
             tab = self.tab_at(x, y);
-            if plus || hover.is_some() || file.is_some() || tab.is_some() || agent.is_some() || job.is_some() {
+            let git_click = git.is_some_and(|g| g != super::GitHit::Msg);
+            if plus
+                || hover.is_some()
+                || file.is_some()
+                || tab.is_some()
+                || agent.is_some()
+                || job.is_some()
+                || git_click
+            {
                 icon = CursorIcon::Pointer;
             }
+        }
+        if git != self.git.hover {
+            self.git.hover = git;
+            self.dirty = true;
         }
         if link != self.link_hover.map(|(i, _)| i) {
             self.link_hover = link.map(|i| (i, std::time::Instant::now()));
@@ -226,6 +244,10 @@ impl App {
         if free && self.files_rect().contains(x, y) {
             return self.files_click(b, x, y);
         }
+        if free && self.git_rect().contains(x, y) && edge.is_none() {
+            self.git_click(b, x, y);
+            return self.update_hover(x, y);
+        }
         let in_sidebar = self.sidebar_rect().contains(x, y);
         if free && in_sidebar && b == MouseButton::Right && !self.agents_rect().contains(x, y) {
             return self.open_sidebar_menu(self.sidebar_row_at(y), x, y);
@@ -274,6 +296,12 @@ impl App {
         if self.panes[&pr.id].search.is_some() {
             if b == MouseButton::Left {
                 self.search_press(pr.id, x, y);
+            }
+            return;
+        }
+        if self.panes[&pr.id].diff.is_some() {
+            if b == MouseButton::Left {
+                self.diff_press(pr.id, x, y);
             }
             return;
         }
@@ -344,7 +372,7 @@ impl App {
     /// The focused terminal's selected text, if any.
     pub(super) fn term_selection_text(&self) -> Option<String> {
         let p = self.panes.get(&self.focused()?)?;
-        if p.editor.is_some() || p.search.is_some() || p.settings.is_some() {
+        if p.editor.is_some() || p.search.is_some() || p.settings.is_some() || p.diff.is_some() {
             return None;
         }
         p.vt.term.selection_to_string().filter(|s| !s.is_empty())
@@ -420,6 +448,10 @@ impl App {
             self.files_scroll(n);
             return self.on_cursor_moved(x, y);
         }
+        if self.git_rect().contains(x, y) {
+            self.git_scroll(n);
+            return self.update_hover(x, y);
+        }
         if self.agents_rect().contains(x, y) {
             self.agents_scroll(n);
             return self.update_hover(x, y);
@@ -434,6 +466,9 @@ impl App {
         }
         if self.panes[&pr.id].search.is_some() {
             return self.search_wheel(pr.id, n);
+        }
+        if self.panes[&pr.id].diff.is_some() {
+            return self.diff_wheel(pr.id, n);
         }
         if self.panes[&pr.id].settings.is_some() {
             return self.settings_wheel(pr.id, n);

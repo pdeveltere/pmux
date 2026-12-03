@@ -1,5 +1,6 @@
 mod api;
 mod app;
+mod changes;
 mod config;
 mod cron;
 mod detect;
@@ -56,6 +57,8 @@ usage:
   pmux new --tab [cmd...]   open a pane in a new tab of this worktree
   pmux open <file>          open a file in an editor tab of this worktree
   pmux settings             open the settings tab (theme, fonts; keys in settings.toml)
+  pmux changes              open the Uncommitted Changes tab (the current worktree's diff)
+  pmux panel <name>         show or hide a panel: sidebar, agents, jobs, git, files
   pmux status <state>       set my state: working|waiting|idle|done|error|clear
   pmux title <text>         set my title
   pmux ws new <dir>                    add a workspace (a folder)
@@ -232,7 +235,13 @@ impl ApplicationHandler<Ev> for Runner {
                 self.occluded = o;
                 app.dirty |= !o;
             }
-            WindowEvent::Focused(f) => app.window_focused = f,
+            WindowEvent::Focused(f) => {
+                app.window_focused = f;
+                // Back from another app (an editor, a terminal): files may have changed.
+                if f {
+                    app.refresh_git();
+                }
+            }
             WindowEvent::ModifiersChanged(m) => app.mods = m.state(),
             WindowEvent::KeyboardInput { event, .. } => app.on_key(&event),
             WindowEvent::CursorMoved { position, .. } => app.on_cursor_moved(position.x as f32, position.y as f32),
@@ -261,6 +270,7 @@ impl ApplicationHandler<Ev> for Runner {
         }
         app.check_waits();
         app.run_due_jobs();
+        app.run_due_git();
         if app.dirty {
             app.sync_layout();
             // Hidden: stay dirty, so becoming visible draws. A `pmux snapshot` still gets its frame.

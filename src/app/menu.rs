@@ -133,6 +133,7 @@ impl App {
             Action::EditJobs(line) => self.edit_jobs(line),
             Action::ShowRun(i, k) => self.show_run(i, k),
             Action::NewJob(d) => self.new_job(&d),
+            Action::Git(a) => self.git_action(a),
             Action::Sep => {}
         }
     }

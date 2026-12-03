@@ -158,6 +158,7 @@ pub(super) fn status(app: &App, p: &mut Painter) {
             Panel::Sidebar => &icons::PANEL_LEFT,
             Panel::Agents => &icons::BOT,
             Panel::Jobs => &icons::CLOCK,
+            Panel::Git => &icons::BRANCH,
             Panel::Files => &icons::PANEL_RIGHT,
         };
         p.icon(icon, b, if app.panel_shown(panel) { th().text } else { th().faint });

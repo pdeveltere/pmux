@@ -87,6 +87,22 @@ impl App {
                 self.open_settings();
                 Reply::ok("")
             }
+            ["changes"] => {
+                self.open_diff(None, true);
+                Reply::ok("")
+            }
+            ["panel", name] => {
+                let p = match *name {
+                    "sidebar" => super::Panel::Sidebar,
+                    "agents" => super::Panel::Agents,
+                    "jobs" => super::Panel::Jobs,
+                    "git" => super::Panel::Git,
+                    "files" => super::Panel::Files,
+                    _ => return Reply::err("panel must be one of sidebar, agents, jobs, git, files"),
+                };
+                self.toggle_panel(p);
+                Reply::ok(if self.panel_shown(p) { "shown" } else { "hidden" })
+            }
             ["new", rest @ ..] => {
                 let (tab, cmd) = match rest {
                     ["--tab", cmd @ ..] => (true, cmd),

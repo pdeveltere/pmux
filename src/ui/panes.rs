@@ -104,6 +104,10 @@ pub(super) fn panes(app: &App, p: &mut Painter) {
             project_search(app, p, s, pr.body, is_focus);
             continue;
         }
+        if let Some(d) = &pane.diff {
+            super::git::diff_tab(app, p, d, pr.body, is_focus);
+            continue;
+        }
         if let Some(t) = &pane.settings {
             super::settings::settings(app, p, t, pr.body, is_focus);
             continue;

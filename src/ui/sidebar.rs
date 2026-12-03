@@ -213,7 +213,7 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
     panel(app, p, area, false);
     let line = app.hairline();
     let mut header = app.jobs_header();
-    if app.files_rect().h > 0.0 {
+    if app.top_rect().h > 0.0 {
         p.rect(R { h: line, ..area }, th().border);
         header = R { y: header.y + line, h: header.h - line, ..header };
     }

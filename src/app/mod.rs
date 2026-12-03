@@ -2,17 +2,19 @@
 //!
 //! `App` is one struct; its behaviour is split by concern across the submodules, each adding an
 //! `impl App` block: `layout` (geometry), `pane` (terminals), `sidebar`, `agents` (agents panel), `jobs` (scheduled jobs panel), `explorer` (file panel),
-//! `edit` (editor panes), `find` (go to file), `psearch` (find in project), `settings_ui` (the settings tab), `navigate` (tabs/focus), `merged` (merged worktrees delete themselves), `keys`, `mouse`, `menu`, `commands` (socket API).
+//! `git_panel` (uncommitted changes), `diff_tab` (their diffs), `edit` (editor panes), `find` (go to file), `psearch` (find in project), `settings_ui` (the settings tab), `navigate` (tabs/focus), `merged` (merged worktrees delete themselves), `keys`, `mouse`, `menu`, `commands` (socket API).
 mod adopt;
 mod agents;
 mod attention;
 mod bindings;
 mod closed;
 mod commands;
+mod diff_tab;
 mod edit;
 mod explorer;
 mod find;
 mod follow;
+mod git_panel;
 mod jobs;
 mod keys;
 mod layout;
@@ -32,7 +34,9 @@ mod wait;
 
 pub use agents::{ago, AgentRow, Group, AGENTS_SHARE};
 pub use closed::closed_ago;
+pub use diff_tab::{DRow, DiffTab};
 pub use edit::SEARCH_BAR_H;
+pub use git_panel::{GitAction, GitHit, GitPanel, GitRow};
 pub use jobs::JobRow;
 pub use layout::*;
 pub use model::*;
@@ -102,6 +106,14 @@ pub enum Ev {
     ShowPane(u32),
     /// `~/.pmux/jobs.toml` changed.
     Jobs,
+    /// The git panel's changes for this view were read (`None`: not in a git checkout).
+    GitChanges(PathBuf, Option<crate::changes::Changes>),
+    /// Diffs for diff tab `.0` (load `.1`) are ready.
+    GitDiffs(u32, u64, Vec<crate::changes::FileDiff>),
+    /// A git panel command (stage, commit, …) in this view finished: what to say, or why it failed.
+    GitDone(PathBuf, Result<String, String>),
+    /// A folder or file the git panel watches changed.
+    GitFs,
 }
 
 pub type Tx = EventLoopProxy<Ev>;
@@ -113,6 +125,8 @@ pub enum Panel {
     Agents,
     /// The scheduled jobs, in the agents panel's place.
     Jobs,
+    /// Uncommitted changes, in the explorer's place.
+    Git,
     Files,
 }
 
@@ -122,6 +136,7 @@ pub enum Focus {
     Panes,
     Sidebar,
     Files,
+    Git,
 }
 
 pub struct App {
@@ -250,6 +265,9 @@ pub struct App {
     /// File explorer per view root, shown for the current view on the right.
     pub files: HashMap<PathBuf, Explorer>,
     pub show_files: bool,
+    /// Git panel shown (in the explorer's place), and its state.
+    pub show_git: bool,
+    pub git: GitPanel,
     pub files_w: f32, // logical px
     pub files_hover: Option<usize>,
     /// Explorer row whose symlink arrow is hovered, and since when (its tooltip shows after `TOOLTIP_DELAY`).
@@ -309,6 +327,7 @@ impl App {
         }
         let flash =
             config_error.as_ref().map(|e| (format!("config not loaded (changes won't be saved): {e}"), Instant::now()));
+        let git_tx = tx.clone();
         let mut app = App {
             config_error,
             roots,
@@ -395,6 +414,8 @@ impl App {
             behind: HashMap::new(),
             files: HashMap::new(),
             show_files: true,
+            show_git: false,
+            git: GitPanel::new(git_tx),
             files_w: FILES_W,
             files_hover: None,
             link_hover: None,
@@ -476,8 +497,12 @@ impl App {
                     e.clamp_top(vis);
                 }
                 self.refresh_status();
+                self.refresh_git();
             }
-            Ev::Disk(changed) => self.on_disk_change(&changed),
+            Ev::Disk(changed) => {
+                self.on_disk_change(&changed);
+                self.refresh_git();
+            }
             Ev::FileStatus(root, st) => {
                 self.status_busy = false;
                 if let Some(e) = self.files.get_mut(&root) {
@@ -511,6 +536,10 @@ impl App {
                 self.raise = true;
             }
             Ev::Jobs => self.reload_jobs(),
+            Ev::GitChanges(view, ch) => self.git_changes(&view, ch),
+            Ev::GitDiffs(id, gen, files) => self.diffs_done(id, gen, files),
+            Ev::GitDone(view, r) => self.git_done(&view, r),
+            Ev::GitFs => self.refresh_git(),
         }
     }
 
@@ -589,6 +618,9 @@ impl App {
         if self.explorer().is_some_and(|e| views.contains(&e.root)) {
             self.refresh_status();
         }
+        if self.current.as_ref().is_some_and(|c| views.contains(c)) {
+            self.refresh_git();
+        }
     }
 
     // ---- views ----
@@ -651,6 +683,7 @@ impl App {
         self.focus_panes();
         self.files_rewatch();
         self.refresh_status();
+        self.refresh_git();
     }
 
     /// Open the cwd's view on launch, if it's in the sidebar.
@@ -690,6 +723,7 @@ impl App {
             Panel::Sidebar => self.show_sidebar,
             Panel::Agents => self.show_sidebar && self.show_agents,
             Panel::Jobs => self.show_jobs,
+            Panel::Git => self.git_shown(),
             Panel::Files => self.show_files && self.explorer().is_some(),
         }
     }
@@ -719,6 +753,8 @@ impl App {
                 self.jobs_top = 0;
                 self.jobs_hover = None;
             }
+            Panel::Git if on => self.show_git_panel(),
+            Panel::Git => self.hide_git(),
             Panel::Files if on => self.show_files_panel(),
             Panel::Files => self.hide_files(),
         }
@@ -810,6 +846,7 @@ impl App {
             .chain(self.agents_deadline())
             .chain(self.waits_deadline())
             .chain(self.jobs_deadline())
+            .chain(self.git_deadline())
             .min()
     }
 }

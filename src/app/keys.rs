@@ -14,6 +14,9 @@ impl App {
         if let Some(p) = &mut self.prompt {
             return p.insert(s.trim());
         }
+        if self.git_paste(s) {
+            return;
+        }
         if self.has_focused_editor() {
             return self.editor_paste(s);
         }
@@ -67,6 +70,7 @@ impl App {
                 && (self.editor_cmd_key(k, ch)
                     || self.search_cmd_key(k)
                     || self.settings_cmd_key(k)
+                    || self.git_cmd_key(k)
                     || self.term_find_cmd_key(ch))
             {
                 return;
@@ -78,6 +82,10 @@ impl App {
         }
         if self.prompt.is_some() {
             return self.prompt_key(k);
+        }
+        // The commit message takes every key, the prefix's included.
+        if self.focus == Focus::Git && self.git.typing && self.git_shown() {
+            return self.git_key(k);
         }
         let chords = chords_of(k, m);
         if self.prefix {
@@ -101,6 +109,9 @@ impl App {
         if self.focus == Focus::Files && self.explorer().is_some() {
             return self.files_key(k, ch);
         }
+        if self.focus == Focus::Git && self.git_shown() {
+            return self.git_key(k);
+        }
         let id = match self.focused() {
             Some(id) if self.focus != Focus::Sidebar => id,
             _ => return self.sidebar_key(k, ch),
@@ -110,6 +121,9 @@ impl App {
         }
         if self.panes[&id].search.is_some() {
             return self.search_tab_key(id, k);
+        }
+        if self.panes[&id].diff.is_some() {
+            return self.diff_tab_key(id, k);
         }
         if self.panes[&id].settings.is_some() {
             return self.settings_tab_key(id, k);
@@ -155,6 +169,8 @@ impl App {
             Cmd::ToggleAgents => self.toggle_panel(Panel::Agents),
             Cmd::ToggleJobs => self.toggle_panel(Panel::Jobs),
             Cmd::ToggleFiles => self.toggle_files(),
+            Cmd::ToggleGit => self.toggle_git(),
+            Cmd::Changes => self.open_diff(None, true),
             Cmd::FocusSidebar => self.toggle_sidebar_focus(),
             Cmd::NextAttention => self.next_attention(),
             Cmd::Quit => self.quit = true,

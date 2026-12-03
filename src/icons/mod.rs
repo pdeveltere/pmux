@@ -40,7 +40,10 @@ pub static ARROW_UP_RIGHT: Icon =
 
 /// A dropdown's chevron (lucide chevron-down, ISC), and a stepper's − and +.
 pub static CHEVRON_DOWN: Icon = Icon { view: 24.0, layers: &[stroke("M6 9l6 6l6 -6", 1.5)] };
+pub static CHEVRON_RIGHT: Icon = Icon { view: 24.0, layers: &[stroke("M9 6l6 6l-6 6", 1.5)] };
 pub static MINUS: Icon = Icon { view: 24.0, layers: &[stroke("M5 12h14", 1.5)] };
+/// A ticked checkbox's check (lucide check, ISC).
+pub static CHECK: Icon = Icon { view: 24.0, layers: &[stroke("M5 12l5 5l10 -10", 2.5)] };
 pub static PLUS: Icon = Icon { view: 24.0, layers: &[stroke("M12 5v14M5 12h14", 1.5)] };
 
 /// Status bar panel toggles (lucide panel-left / bot / panel-right, ISC). Rounded rects written as arcs.

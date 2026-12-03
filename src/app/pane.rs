@@ -53,6 +53,8 @@ pub struct Pane {
     pub editor: Option<Editor>,
     /// Set for a project search pane (⌘⇧F; then `vt` is an idle placeholder).
     pub search: Option<crate::search::ProjectSearch>,
+    /// Set for the Uncommitted Changes tab (then `vt` is an idle placeholder).
+    pub diff: Option<super::DiffTab>,
     /// Set for the settings tab (⌘,; then `vt` is an idle placeholder).
     pub settings: Option<super::settings_ui::SettingsTab>,
     /// A terminal's find bar (⌘F), when open.
@@ -148,6 +150,9 @@ impl Pane {
         if let Some(s) = &self.search {
             return s.title();
         }
+        if let Some(d) = &self.diff {
+            return d.title();
+        }
         if self.settings.is_some() {
             return "Settings".into();
         }
@@ -165,6 +170,9 @@ impl Pane {
         }
         if self.search.is_some() {
             return "search";
+        }
+        if self.diff.is_some() {
+            return "diff";
         }
         if self.settings.is_some() {
             return "settings";
@@ -311,6 +319,7 @@ impl Pane {
             link,
             editor,
             search: None,
+            diff: None,
             settings: None,
             find: None,
             view: view.to_path_buf(),
@@ -364,7 +373,7 @@ impl App {
             }
             return self.on_exit(id);
         }
-        if p.search.is_some() || p.settings.is_some() {
+        if p.search.is_some() || p.settings.is_some() || p.diff.is_some() {
             return self.on_exit(id);
         }
         if let Some(l) = &p.link {
@@ -383,7 +392,7 @@ impl App {
             if let Some(v) = self.views.get_mut(&p.view) {
                 v.remove(id);
             }
-            if p.editor.is_none() && p.search.is_none() && p.settings.is_none() {
+            if p.editor.is_none() && p.search.is_none() && p.settings.is_none() && p.diff.is_none() {
                 self.job_pane_closed(id, &p.vt);
             }
             if p.editor.is_some() {
@@ -442,7 +451,12 @@ impl App {
                 _ => {}
             }
         }
-        in_view || p.state() != before
+        let changed = p.state() != before;
+        if in_view && now - p.last_input > ECHO_GRACE {
+            let view = p.view.clone();
+            self.git_output(&view);
+        }
+        in_view || changed
     }
 
     /// Encode a mouse event for the pane's app (xterm / SGR).

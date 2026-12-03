@@ -190,7 +190,8 @@ impl App {
         vec![
             (super::Panel::Sidebar, left(0.0)),
             (super::Panel::Agents, left(1.0)),
-            (super::Panel::Jobs, R { x: r.w - self.px(6.0) - 2.0 * w - gap, y, w, h }),
+            (super::Panel::Jobs, R { x: r.w - self.px(6.0) - 3.0 * w - 2.0 * gap, y, w, h }),
+            (super::Panel::Git, R { x: r.w - self.px(6.0) - 2.0 * w - gap, y, w, h }),
             (super::Panel::Files, R { x: r.w - self.px(6.0) - w, y, w, h }),
         ]
     }
@@ -199,9 +200,9 @@ impl App {
         self.panel_buttons().into_iter().find(|(_, r)| r.contains(x, y)).map(|(p, _)| p)
     }
 
-    /// The right column: file explorer above the jobs panel; empty when neither is shown.
+    /// The right column: file explorer (or git panel) above the jobs panel; empty when none is shown.
     pub fn right_rect(&self) -> R {
-        if !self.explorer_shown() && !self.show_jobs {
+        if !self.top_shown() && !self.show_jobs {
             return R::default();
         }
         let w = self.px(self.files_w).min((self.w - self.sidebar_rect().w - self.px(200.0)).max(0.0));
@@ -212,13 +213,36 @@ impl App {
         self.show_files && self.explorer().is_some()
     }
 
-    /// File explorer: the right column above the jobs panel; empty when hidden or no view is open.
-    pub fn files_rect(&self) -> R {
-        if !self.explorer_shown() {
+    /// The explorer or the git panel is shown (they take turns at the top of the right column).
+    fn top_shown(&self) -> bool {
+        self.explorer_shown() || self.git_shown()
+    }
+
+    /// The top of the right column, above the jobs panel; empty when neither panel is shown there.
+    pub fn top_rect(&self) -> R {
+        if !self.top_shown() {
             return R::default();
         }
         let c = self.right_rect();
         R { h: (self.jobs_rect().y - c.y).max(0.0), ..c }
+    }
+
+    /// File explorer: the top of the right column; empty when hidden or no view is open.
+    pub fn files_rect(&self) -> R {
+        if self.explorer_shown() && !self.git_shown() {
+            self.top_rect()
+        } else {
+            R::default()
+        }
+    }
+
+    /// Git panel: the top of the right column, in the explorer's place.
+    pub fn git_rect(&self) -> R {
+        if self.git_shown() {
+            self.top_rect()
+        } else {
+            R::default()
+        }
     }
 
     /// Jobs panel: the bottom of the right column, or all of it without the explorer.
@@ -227,7 +251,7 @@ impl App {
         if !self.show_jobs {
             return R { y: c.y + c.h, h: 0.0, ..c };
         }
-        if !self.explorer_shown() {
+        if !self.top_shown() {
             return c;
         }
         let min = self.px(PANEL_HEADER_H + ROW_H);

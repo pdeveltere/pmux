@@ -1,6 +1,7 @@
 //! Build one frame's draw list: sidebar, tabs, terminal grids, file explorer, status bar, menu.
 //! This module holds the palette, the `Painter` and helpers shared by the surfaces; each surface
 //! draws in its own submodule.
+mod git;
 mod overlay;
 mod panes;
 mod settings;
@@ -252,6 +253,7 @@ pub fn frame(app: &App, fonts: &mut Fonts, bufs: &mut FrameBufs) {
     panes(app, &mut p);
     tabs(app, &mut p);
     files(app, &mut p);
+    git::git_panel(app, &mut p);
     jobs(app, &mut p);
     status(app, &mut p);
     finder(app, &mut p);
