@@ -150,6 +150,9 @@ impl App {
             Action::NewJob(d) => self.new_job(&d),
             Action::Dock(p, s) => {
                 self.dock[p.idx()] = s;
+                if self.panel_shown(p) {
+                    self.claim_dock(p);
+                }
                 self.status_hover = None;
             }
             Action::Sep => {}

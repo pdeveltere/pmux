@@ -2,7 +2,7 @@
 //! worktrees), its keys, reordering, adding and closing.
 use super::{
     flat_subtree_end, folder_key, parent_of, sibling_index, subtree_end, take, unique_name, App, Close, Drop, Ev,
-    Focus, Folder, Prompt, PromptKind, Removal, Row,
+    Focus, Folder, Panel, Prompt, PromptKind, Removal, Row,
 };
 use crate::api::Reply;
 use crate::{config, git, input};
@@ -321,7 +321,10 @@ impl App {
 
     /// Open an inline prompt: its row appears in the tree, selected (so it scrolls into view).
     fn start_inline(&mut self, kind: PromptKind) {
-        self.show_sidebar = true;
+        if !self.show_sidebar {
+            self.claim_dock(Panel::Sidebar);
+            self.show_sidebar = true;
+        }
         self.prompt = Some(Prompt::inline(kind));
         if let Some(i) = self.rows().iter().position(|r| matches!(r, Row::New(..))) {
             self.sel = i;
