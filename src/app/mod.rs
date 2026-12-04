@@ -205,7 +205,7 @@ pub struct App {
     /// Last click on a job (its index, when), for double-click.
     job_click: Option<(usize, Instant)>,
     /// Jobs whose runs are listed under them.
-    jobs_open: HashSet<String>,
+    pub jobs_open: HashSet<String>,
     jobs_watcher: watch::Watcher,
     /// Status bar panel button under the mouse.
     pub status_hover: Option<Panel>,

@@ -243,8 +243,16 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
                     None => "never".to_string(),
                 };
                 end = p.text_right(&next, end, r, 11.0, th().faint, false) - app.px(8.0);
+                // A chevron, like the git panel's sections: the job's runs open or closed under it.
+                // A job that hasn't run has nothing to open.
+                let open = app.jobs_open.contains(&j.name);
+                if open || !app.job_past(*ji).is_empty() {
+                    let chev = if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
+                    p.icon(chev, t.icon, if hover { th().text } else { th().muted });
+                }
                 let c = if j.enabled { th().text } else { th().muted };
-                p.text(&j.name, R { x: left, w: (end - left).max(0.0), ..r }, 13.0, c, false);
+                let x = t.text_x;
+                p.text(&j.name, R { x, w: (end - x).max(0.0), ..r }, 13.0, c, false);
             }
             JobRow::Run(ji, k) => {
                 let Some(run) = app.job_past(*ji).get(*k) else { continue };
@@ -262,7 +270,7 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
                 } else if pane.is_none() && run.log.is_none() && run.results.is_empty() {
                     end = p.text_right("no log", end, r, 11.0, th().faint, false) - app.px(8.0);
                 }
-                let x = left + app.px(12.0);
+                let x = t.text_x;
                 let c = if hover || pane.is_some() { th().text } else { th().muted };
                 let label = crate::cron::when(run.at, now);
                 p.text(&label, R { x, w: (end - x).max(0.0), ..r }, 12.0, c, false);
