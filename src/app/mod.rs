@@ -206,6 +206,8 @@ pub struct App {
     job_click: Option<(usize, Instant)>,
     /// Jobs whose runs are listed under them.
     pub jobs_open: HashSet<String>,
+    /// Open jobs listing all their runs, not only the newest `jobs::SHOWN`.
+    pub jobs_all: HashSet<String>,
     jobs_watcher: watch::Watcher,
     /// Status bar panel button under the mouse.
     pub status_hover: Option<Panel>,
@@ -386,6 +388,7 @@ impl App {
             jobs_next: None,
             job_click: None,
             jobs_open: HashSet::new(),
+            jobs_all: HashSet::new(),
             jobs_watcher: watch::Watcher::new(tx.clone(), jobs::changed),
             status_hover: None,
             plus_hover: None,

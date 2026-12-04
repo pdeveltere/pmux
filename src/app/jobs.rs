@@ -22,6 +22,8 @@ pub enum JobRow {
     Job(usize),
     /// A past run, listed under its open job: (index into `App::jobs`, into its runs' `past`).
     Run(usize, usize),
+    /// Below an open job with more than `jobs::SHOWN` runs: shows its older runs, or hides them again.
+    More(usize),
     /// Why a job file can't be used.
     Error(String),
     /// No jobs yet: a click makes one.
@@ -209,7 +211,7 @@ impl App {
     }
 
     /// Panel rows: an error first, then the jobs, in file order; an open job's runs under it,
-    /// newest first.
+    /// newest first: the newest `jobs::SHOWN`, then a row to show the rest.
     pub fn job_rows(&self) -> Vec<JobRow> {
         let mut rows = Vec::new();
         if let Some(e) = &self.jobs_error {
@@ -218,7 +220,13 @@ impl App {
         for (i, j) in self.jobs.iter().enumerate() {
             rows.push(JobRow::Job(i));
             if self.jobs_open.contains(&j.name) {
-                rows.extend((0..self.job_past(i).len()).rev().map(|k| JobRow::Run(i, k)));
+                let n = self.job_past(i).len();
+                let all = self.jobs_all.contains(&j.name);
+                let from = if all { 0 } else { n.saturating_sub(jobs::SHOWN) };
+                rows.extend((from..n).rev().map(|k| JobRow::Run(i, k)));
+                if n > jobs::SHOWN {
+                    rows.push(JobRow::More(i));
+                }
             }
         }
         if self.jobs.is_empty() && self.jobs_error.is_none() {
@@ -266,12 +274,12 @@ impl App {
         let rows = self.job_rows();
         self.jobs_tree(rows.len())
             .index_at(y)
-            .filter(|&i| matches!(rows[i], JobRow::Job(_) | JobRow::Run(..) | JobRow::Empty))
+            .filter(|&i| matches!(rows[i], JobRow::Job(_) | JobRow::Run(..) | JobRow::More(_) | JobRow::Empty))
     }
 
     /// Left click: a result mark opens that run's result; a job shows or hides its runs, a
     /// double click opens its file; a run shows its terminal, or what it showed when it closed;
-    /// the empty panel makes a job.
+    /// "older runs" shows or hides them; the empty panel makes a job.
     pub(super) fn jobs_click(&mut self, x: f32, y: f32) {
         if self.jobs_plus().contains(x, y) {
             return self.new_job(&self.here());
@@ -302,6 +310,11 @@ impl App {
                 self.dirty = true;
             }
             Some(JobRow::Run(i, k)) => self.show_run(i, k),
+            Some(JobRow::More(i)) => {
+                crate::util::toggle(&mut self.jobs_all, self.jobs[i].name.clone());
+                self.jobs_top = self.jobs_tree(self.job_rows().len()).top;
+                self.dirty = true;
+            }
             Some(JobRow::Empty) => self.new_job(&self.here()),
             _ => {}
         }
@@ -332,6 +345,7 @@ impl App {
             }
             items.push(item("Show", Action::ShowRun(i, k)));
             items.push(item("Run job now", Action::RunJob(self.jobs[i].name.clone())));
+            items.extend([sep(), item("Delete run", Action::DeleteRun(i, k))]);
         } else {
             items.push(item("New job…", Action::NewJob(self.here())));
         }
@@ -354,6 +368,22 @@ impl App {
             }
             _ => self.say(format!("{name} at {when}: no log kept")),
         }
+    }
+
+    /// Forget job `i`'s run `k`, with its log and results. A terminal it still runs in stays open.
+    pub(super) fn delete_run(&mut self, i: usize, k: usize) {
+        let Some(name) = self.jobs.get(i).map(|j| j.name.clone()) else { return };
+        let Some(r) = self.job_runs.get_mut(&name) else { return };
+        let Some(at) = r.past.get(k).map(|p| p.at) else { return };
+        r.remove(k);
+        if r.past.is_empty() {
+            self.jobs_open.remove(&name);
+        }
+        jobs::save_runs(&self.job_runs);
+        let len = self.job_rows().len();
+        self.jobs_top = self.jobs_tree(len).top;
+        self.dirty = true;
+        self.say(format!("deleted {name}'s run of {}", cron::when(at, cron::now())));
     }
 
     /// Turn job `name` on or off in its file. Turned on, its next run counts from now, so the
@@ -388,6 +418,7 @@ impl App {
         jobs::forget(&mut self.job_runs, name);
         jobs::save_runs(&self.job_runs);
         self.jobs_open.remove(name);
+        self.jobs_all.remove(name);
         self.reload_jobs();
         self.say(format!("job {name} moved to Trash"));
     }

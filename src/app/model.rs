@@ -276,6 +276,8 @@ pub enum Action {
     ShowRun(usize, usize),
     /// Open what a job's run made: (index into `App::jobs`, into its runs).
     OpenResults(usize, usize),
+    /// Forget a job's past run, with its log and results: (index into `App::jobs`, into its runs).
+    DeleteRun(usize, usize),
     /// Open this job file.
     EditJob(PathBuf),
     /// Move this job's file to the Trash and forget its runs.

@@ -147,6 +147,7 @@ impl App {
             Action::DeleteJob(name) => self.delete_job(&name),
             Action::ShowRun(i, k) => self.show_run(i, k),
             Action::OpenResults(i, k) => self.open_results(i, k),
+            Action::DeleteRun(i, k) => self.delete_run(i, k),
             Action::NewJob(d) => self.new_job(&d),
             Action::Git(a) => self.git_action(a),
             Action::Dock(p, s) => {

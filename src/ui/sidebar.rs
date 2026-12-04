@@ -275,6 +275,21 @@ pub(super) fn jobs(app: &App, p: &mut Painter) {
                 let label = crate::cron::when(run.at, now);
                 p.text(&label, R { x, w: (end - x).max(0.0), ..r }, 12.0, c, false);
             }
+            JobRow::More(ji) => {
+                let Some(j) = app.jobs.get(*ji) else { continue };
+                if let Some(bg) = row_bg(false, false, hover) {
+                    p.rect(r, bg);
+                }
+                let older = app.job_past(*ji).len().saturating_sub(crate::jobs::SHOWN);
+                let label = if app.jobs_all.contains(&j.name) {
+                    "Show fewer".to_string()
+                } else {
+                    format!("{older} older {}", if older == 1 { "run" } else { "runs" })
+                };
+                let x = t.text_x;
+                let c = if hover { th().text } else { th().faint };
+                p.text(&label, R { x, w: (t.right - x).max(0.0), ..r }, 12.0, c, false);
+            }
         }
     }
 }

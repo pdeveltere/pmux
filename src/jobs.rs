@@ -206,6 +206,8 @@ pub enum Output {
 
 /// Runs kept per job; older ones and their logs are dropped.
 const HISTORY: usize = 50;
+/// Runs listed under an open job until you ask for the older ones.
+pub const SHOWN: usize = 5;
 
 impl Run {
     /// Add a run, dropping old ones (and their logs) past `HISTORY`: the oldest without a result,
@@ -219,18 +221,29 @@ impl Run {
             // Runs that handed over nothing go first: a job that runs every minute keeps its results.
             let n = self.past.len() - 1;
             let k = self.past[..n].iter().position(|p| p.results.is_empty()).unwrap_or(0);
-            let old = self.past.remove(k);
-            if let Some(l) = old.log {
-                let _ = std::fs::remove_file(l);
+            drop_files(self.past.remove(k), &kept);
+        }
+    }
+
+    /// Forget run `k`, with its log and the text results kept for it. Its terminal stays open.
+    pub fn remove(&mut self, k: usize) {
+        if k < self.past.len() {
+            drop_files(self.past.remove(k), &results_dir());
+        }
+    }
+}
+
+/// Delete a forgotten run's log, and its results pmux kept (those under `kept`).
+fn drop_files(old: Past, kept: &Path) {
+    if let Some(l) = old.log {
+        let _ = std::fs::remove_file(l);
+    }
+    for o in old.results {
+        match o {
+            Output::File(f) if f.starts_with(kept) => {
+                let _ = std::fs::remove_file(f);
             }
-            for o in old.results {
-                match o {
-                    Output::File(f) if f.starts_with(&kept) => {
-                        let _ = std::fs::remove_file(f);
-                    }
-                    _ => {}
-                }
-            }
+            _ => {}
         }
     }
 }
@@ -341,6 +354,17 @@ mod tests {
 
     fn job(s: &str) -> Result<Job, String> {
         parse(Path::new("/j/check.toml"), s)
+    }
+
+    #[test]
+    fn a_run_can_be_removed() {
+        let mut r = Run::default();
+        for at in 1..=3 {
+            r.record(Past { at, ..Past::default() });
+        }
+        r.remove(1);
+        r.remove(9);
+        assert_eq!(r.past.iter().map(|p| p.at).collect::<Vec<_>>(), [1, 3]);
     }
 
     #[test]
