@@ -278,6 +278,8 @@ pub enum Action {
     OpenResults(usize, usize),
     /// Open this job file.
     EditJob(PathBuf),
+    /// Move this job's file to the Trash and forget its runs.
+    DeleteJob(String),
     /// Make a job file for this folder.
     NewJob(PathBuf),
     /// A git panel action.

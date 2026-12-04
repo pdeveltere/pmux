@@ -1,5 +1,5 @@
 //! File explorer panel on the right: showing/hiding, keys, clicks, opening files.
-use super::{item, sep, Action, App, Ev, Focus, MenuItem, Prompt, PromptKind};
+use super::{item, sep, Action, App, Ev, Focus, MenuItem, Panel, Prompt, PromptKind};
 use crate::files::Explorer;
 use crate::{git, input, platform, util};
 use std::path::{Path, PathBuf};
@@ -42,9 +42,7 @@ impl App {
         if self.show_files {
             return;
         }
-        if self.show_git && self.side_of(super::Panel::Files) == self.side_of(super::Panel::Git) {
-            self.hide_git();
-        }
+        self.claim_dock(Panel::Files);
         self.show_files = true;
         if let Some(e) = self.explorer_mut() {
             e.rebuild();

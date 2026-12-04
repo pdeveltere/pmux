@@ -1,6 +1,6 @@
 //! Attaching to the background pmux: rebuild panes and tabs from the terminals it holds, and keep
 //! it up to date with the layout so the next window can do the same.
-use super::{App, Ev, Pane, Side, State, Tab, View};
+use super::{App, Ev, Pane, Panel, Side, State, Tab, View};
 use crate::hold::{self, Link, Meta};
 use crate::term::Vt;
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,15 @@ impl App {
                 Some(d) => self.dock[..4].copy_from_slice(&d),
                 // The agents panel used to hide with the sidebar.
                 None => self.show_agents &= p.sidebar,
+            }
+            // Layouts from before full-dock panels: of those sharing a dock, keep the first shown.
+            if self.show_jobs && self.side_of(Panel::Jobs) == self.side_of(Panel::Git) {
+                self.show_git = false;
+            }
+            if (self.show_jobs && self.side_of(Panel::Jobs) == self.side_of(Panel::Files))
+                || (self.show_git && self.side_of(Panel::Git) == self.side_of(Panel::Files))
+            {
+                self.show_files = false;
             }
         }
         let mut placed = std::collections::HashSet::new();

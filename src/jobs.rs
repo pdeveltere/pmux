@@ -208,14 +208,18 @@ pub enum Output {
 const HISTORY: usize = 50;
 
 impl Run {
-    /// Add a run, dropping the oldest (and its log) past `HISTORY`.
+    /// Add a run, dropping old ones (and their logs) past `HISTORY`: the oldest without a result,
+    /// or the oldest when all have one.
     pub fn record(&mut self, p: Past) {
         self.last = p.at;
         self.pane = p.pane;
         self.past.push(p);
-        let extra = self.past.len().saturating_sub(HISTORY);
         let kept = results_dir();
-        for old in self.past.drain(..extra) {
+        while self.past.len() > HISTORY {
+            // Runs that handed over nothing go first: a job that runs every minute keeps its results.
+            let n = self.past.len() - 1;
+            let k = self.past[..n].iter().position(|p| p.results.is_empty()).unwrap_or(0);
+            let old = self.past.remove(k);
             if let Some(l) = old.log {
                 let _ = std::fs::remove_file(l);
             }
@@ -280,6 +284,13 @@ pub fn add_result(runs: &mut HashMap<String, Run>, pane: u32, what: &str, text: 
     Ok(name.clone())
 }
 
+/// Drop job `name`'s runs, with the logs and text results kept for them.
+pub fn forget(runs: &mut HashMap<String, Run>, name: &str) {
+    runs.remove(name);
+    let _ = std::fs::remove_dir_all(crate::config::state_dir().join("jobs/logs").join(slug(name)));
+    let _ = std::fs::remove_dir_all(results_dir().join(slug(name)));
+}
+
 fn state_path() -> PathBuf {
     crate::config::state_dir().join("jobs.json")
 }
@@ -330,6 +341,19 @@ mod tests {
 
     fn job(s: &str) -> Result<Job, String> {
         parse(Path::new("/j/check.toml"), s)
+    }
+
+    #[test]
+    fn runs_with_results_outlive_the_rest() {
+        let mut r = Run::default();
+        let url = || vec![Output::Url("https://x.org".into())];
+        r.record(Past { at: 0, results: url(), ..Past::default() });
+        for at in 1..=HISTORY as i64 + 5 {
+            r.record(Past { at, ..Past::default() });
+        }
+        assert_eq!(r.past.len(), HISTORY);
+        assert_eq!(r.past[0].at, 0);
+        assert_eq!(r.past.last().unwrap().at, HISTORY as i64 + 5);
     }
 
     #[test]

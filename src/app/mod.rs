@@ -138,6 +138,12 @@ impl Panel {
         self as usize
     }
 
+    /// Jobs, Files and Git take their whole dock: showing one hides the dock's other panels, and
+    /// showing another panel there hides it.
+    pub fn full_dock(self) -> bool {
+        matches!(self, Panel::Jobs | Panel::Files | Panel::Git)
+    }
+
     pub fn default_side(self) -> Side {
         match self {
             Panel::Sidebar | Panel::Agents => Side::Left,
@@ -204,7 +210,7 @@ pub struct App {
     /// Status bar panel button under the mouse.
     pub status_hover: Option<Panel>,
     /// The sidebar header's + (new workspace at ~) is under the mouse.
-    pub plus_hover: bool,
+    pub plus_hover: Option<Panel>,
     /// Left and right dock widths, logical px.
     pub dock_w: [f32; 2],
     pub sel: usize,
@@ -382,7 +388,7 @@ impl App {
             jobs_open: HashSet::new(),
             jobs_watcher: watch::Watcher::new(tx.clone(), jobs::changed),
             status_hover: None,
-            plus_hover: false,
+            plus_hover: None,
             dock_w: [SIDEBAR_W, FILES_W],
             sel: 0,
             hover: None,
@@ -742,7 +748,8 @@ impl App {
     fn toggle_sidebar_focus(&mut self) {
         self.focus =
             if self.focus == Focus::Sidebar && self.focused().is_some() { Focus::Panes } else { Focus::Sidebar };
-        if self.focus == Focus::Sidebar {
+        if self.focus == Focus::Sidebar && !self.show_sidebar {
+            self.claim_dock(Panel::Sidebar);
             self.show_sidebar = true;
         }
     }
@@ -761,6 +768,9 @@ impl App {
     /// Hide `p` if it's shown, else show it.
     pub(super) fn toggle_panel(&mut self, p: Panel) {
         let on = !self.panel_shown(p);
+        if on {
+            self.claim_dock(p);
+        }
         match p {
             Panel::Sidebar => {
                 self.show_sidebar = on;
@@ -786,6 +796,16 @@ impl App {
             Panel::Git => self.hide_git(),
             Panel::Files if on => self.show_files_panel(),
             Panel::Files => self.hide_files(),
+        }
+    }
+
+    /// Make room for `p` on its dock: a full-dock panel hides the dock's other panels, any other
+    /// panel hides the dock's full-dock one.
+    pub(super) fn claim_dock(&mut self, p: Panel) {
+        for q in self.docked(self.side_of(p)) {
+            if q != p && (p.full_dock() || q.full_dock()) {
+                self.toggle_panel(q);
+            }
         }
     }
 

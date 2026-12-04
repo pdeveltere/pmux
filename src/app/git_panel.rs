@@ -179,7 +179,7 @@ impl App {
         self.focus = Focus::Git;
     }
 
-    /// Show the panel in the explorer's place, leaving the focus where it is.
+    /// Show the panel, hiding the other panels on its dock, leaving the focus where it is.
     pub(super) fn show_git_panel(&mut self) {
         if self.current.is_none() {
             return self.say("open a worktree to see its changes");
@@ -187,9 +187,7 @@ impl App {
         if self.show_git {
             return;
         }
-        if self.show_files && self.side_of(super::Panel::Files) == self.side_of(super::Panel::Git) {
-            self.hide_files();
-        }
+        self.claim_dock(super::Panel::Git);
         self.show_git = true;
         self.refresh_git();
     }

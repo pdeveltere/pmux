@@ -193,14 +193,14 @@ impl App {
         }
     }
 
-    /// The run whose results row `row` shows, if it has any: a run's own, a job's last run's.
+    /// The run whose results row `row` shows, if there is one: a run's own; for a job, its
+    /// newest run with a result (a job that runs often mostly has nothing new to show).
     pub fn row_results(&self, row: &JobRow) -> Option<(usize, usize)> {
-        let (i, k) = match *row {
-            JobRow::Job(i) => (i, self.job_past(i).len().checked_sub(1)?),
-            JobRow::Run(i, k) => (i, k),
-            _ => return None,
-        };
-        (!self.job_past(i).get(k)?.results.is_empty()).then_some((i, k))
+        match *row {
+            JobRow::Job(i) => self.job_past(i).iter().rposition(|p| !p.results.is_empty()).map(|k| (i, k)),
+            JobRow::Run(i, k) => (!self.job_past(i).get(k)?.results.is_empty()).then_some((i, k)),
+            _ => None,
+        }
     }
 
     /// Job `i`'s past runs, oldest first.
@@ -237,6 +237,11 @@ impl App {
         self.header_of(self.jobs_content())
     }
 
+    /// The + (new job here) at the right end of the jobs header.
+    pub fn jobs_plus(&self) -> R {
+        self.header_plus(self.jobs_header())
+    }
+
     /// The panel's rows, scrolled by `jobs_top`.
     pub fn jobs_tree(&self, len: usize) -> Tree {
         let t = self.make_tree(self.below_header(self.jobs_content()), 0, len);
@@ -268,6 +273,9 @@ impl App {
     /// double click opens its file; a run shows its terminal, or what it showed when it closed;
     /// the empty panel makes a job.
     pub(super) fn jobs_click(&mut self, x: f32, y: f32) {
+        if self.jobs_plus().contains(x, y) {
+            return self.new_job(&self.here());
+        }
         let rows = self.job_rows();
         if let Some(row) = self.job_row_at(y) {
             let mark = self.jobs_result_icon(&self.jobs_tree(rows.len()).row(0, row));
@@ -312,8 +320,12 @@ impl App {
             if let Some(id) = self.job_pane(&name) {
                 items.push(item("Show last run", Action::ShowPane(id)));
             }
-            items.extend([sep(), item(if on { "Disable" } else { "Enable" }, Action::EnableJob(name, !on))]);
-            items.extend([sep(), item("Edit job", Action::EditJob(self.jobs[i].file.clone()))]);
+            items.extend([sep(), item(if on { "Disable" } else { "Enable" }, Action::EnableJob(name.clone(), !on))]);
+            items.extend([
+                sep(),
+                item("Edit job", Action::EditJob(self.jobs[i].file.clone())),
+                item("Delete job", Action::DeleteJob(name)),
+            ]);
         } else if let Some(JobRow::Run(i, k)) = self.job_row_at(y).map(|i| rows[i].clone()) {
             if self.row_results(&JobRow::Run(i, k)).is_some() {
                 items.push(item("Open result", Action::OpenResults(i, k)));
@@ -365,6 +377,19 @@ impl App {
         }
         self.reload_jobs();
         self.say(format!("job {name} {}", if on { "on" } else { "off" }));
+    }
+
+    /// Move job `name`'s file to the Trash and forget its runs, with their logs and results.
+    pub(super) fn delete_job(&mut self, name: &str) {
+        let Some(p) = self.jobs.iter().find(|j| j.name == name).map(|j| j.file.clone()) else { return };
+        if let Err(e) = crate::platform::trash(&p) {
+            return self.say(format!("couldn't trash {}: {e}", crate::config::tilde(&p)));
+        }
+        jobs::forget(&mut self.job_runs, name);
+        jobs::save_runs(&self.job_runs);
+        self.jobs_open.remove(name);
+        self.reload_jobs();
+        self.say(format!("job {name} moved to Trash"));
     }
 
     /// The folder a job made from the panel is for: the one you're looking at.

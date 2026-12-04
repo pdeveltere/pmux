@@ -315,7 +315,11 @@ impl App {
 
     /// The + (new workspace at ~) at the right end of the sidebar header.
     pub fn sidebar_plus(&self) -> R {
-        let h = self.sidebar_header();
+        self.header_plus(self.sidebar_header())
+    }
+
+    /// A + at the right end of panel header `h`.
+    pub(super) fn header_plus(&self, h: R) -> R {
         if h.h <= 0.0 || h.w <= 0.0 {
             return R::default();
         }
