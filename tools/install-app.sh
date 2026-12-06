@@ -2,6 +2,7 @@
 # Build pmux and install it as /Applications/pmux.app (Spotlight, Launchpad, Dock).
 # Usage: tools/install-app.sh [dest-dir]   (default /Applications)
 # PMUX_INSTALL_BIN=<path> installs that binary instead of building target/release/pmux.
+# PMUX_SIGN_IDENTITY=<name> signs with that identity ("-" = ad-hoc); default: first Apple Development cert.
 # PMUX_NO_REGISTER=1 skips registering the bundle with Launch Services/Spotlight (tools/dist.sh uses it).
 set -eu
 cd "$(dirname "$0")/.."
@@ -54,7 +55,12 @@ cat > "$B/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
-codesign --force --sign - "$TMP/pmux.app" 2>/dev/null
+# Sign with a real certificate when there is one. An ad-hoc signature's identity is the binary's hash, so
+# every rebuild looks like a new app to macOS and it forgets the folder grants (Downloads, Documents, ...)
+# and asks again. A certificate signature keeps the identity stable across builds.
+SIGN_ID=${PMUX_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null |
+  sed -n 's/.*"\(Apple Development: .*\)"$/\1/p' | head -1)}
+codesign --force --sign "${SIGN_ID:--}" "$TMP/pmux.app" 2>/dev/null || codesign --force --sign - "$TMP/pmux.app"
 
 # Swap in place; a running pmux keeps its (unlinked) old binary until it exits.
 rm -rf "$APP"
