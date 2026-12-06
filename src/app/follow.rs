@@ -1,10 +1,11 @@
 //! Tabs follow their terminal into another worktree (c11's "the folder is the truth", applied to
 //! pmux's tree): when a pane's shell `cd`s, or its agent moves (`cd`, `EnterWorktree`), into
 //! another worktree, of its own project or any other (or a workspace's own folder), its tab moves there. A pane split beside others moves
-//! out into a tab of its own. A git checkout inside a sidebar folder that isn't in the sidebar yet
-//! is added under that folder first.
+//! out into a tab of its own. A folder inside a sidebar folder that isn't in the sidebar yet is
+//! added under that folder first: the git checkout holding the new directory, else (outside `~`'s
+//! own folder) the sidebar folder's direct child it is in.
 use super::{App, Folder, Tab};
-use crate::git;
+use crate::{config, git};
 use crate::hold::Moved;
 use std::path::{Path, PathBuf};
 
@@ -17,10 +18,8 @@ impl App {
         self.move_pane(id, to);
     }
 
-    /// When the deepest view holding `dir` is a folder's own (not a worktree), and `dir` is in a
-    /// git checkout below it that isn't in the sidebar, add that checkout under the folder. A
-    /// linked worktree counts only when its main checkout is below the folder too (then the main
-    /// checkout is what's added). Reads `.git` files only, no subprocess.
+    /// When the deepest view holding `dir` is a folder's own (not a worktree) and `dir` is below
+    /// it in a folder that isn't in the sidebar, add that folder under it (see `adopt_target`).
     fn adopt_repo(&mut self, dir: &Path) {
         let Some(view) = self
             .roots
@@ -31,16 +30,15 @@ impl App {
         else {
             return;
         };
-        if view == dir || self.folder_at(&view).is_none() {
+        if self.folder_at(&view).is_none() {
             return;
         }
-        let Some(common) = dir.ancestors().take_while(|a| *a != view).find_map(git::common_dir) else { return };
-        let Some(main) = common.parent().filter(|_| common.file_name() == Some(".git".as_ref())) else { return };
-        if !main.starts_with(&view) || main == view || self.folder_at(main).is_some() {
+        let home = std::fs::canonicalize(config::home()).unwrap_or_else(|_| config::home());
+        let Some(add) = adopt_target(&view, dir, &home) else { return };
+        if self.folder_at(&add).is_some() {
             return;
         }
-        let main = main.to_path_buf();
-        match self.add_project(Some(&view), &main.display().to_string()) {
+        match self.add_project(Some(&view), &add.display().to_string()) {
             Ok(name) => self.say(format!("added {name} to {}", self.names(&view).1)),
             Err(e) => self.say(e),
         }
@@ -80,5 +78,55 @@ impl App {
         }
         self.apply_layout();
         self.dirty = true;
+    }
+}
+
+/// The folder to add under folder `view` for a terminal now in `dir` below it:
+/// - the git checkout holding `dir`, when that is below `view` (for a linked worktree, its main
+///   checkout, and only when that is below `view` too). Reads `.git` files only, no subprocess.
+/// - otherwise, outside a repo, `view`'s direct child on the way to `dir`, unless `view` is `home`
+///   (so `cd ~/Downloads` adds nothing) or the child is hidden.
+fn adopt_target(view: &Path, dir: &Path, home: &Path) -> Option<PathBuf> {
+    if dir == view || !dir.starts_with(view) {
+        return None;
+    }
+    if let Some(common) = dir.ancestors().take_while(|a| *a != view).find_map(git::common_dir) {
+        let main = common.parent().filter(|_| common.file_name() == Some(".git".as_ref()))?;
+        return (main.starts_with(view) && main != view).then(|| main.to_path_buf());
+    }
+    if view == home {
+        return None;
+    }
+    let child = dir.strip_prefix(view).ok()?.components().next()?;
+    if child.as_os_str().to_string_lossy().starts_with('.') {
+        return None;
+    }
+    Some(view.join(child))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::adopt_target;
+    use std::fs;
+
+    #[test]
+    fn adopts_plain_child_folders_but_not_under_home_or_hidden() {
+        let root = std::env::temp_dir().join(format!("pmux-adopt-{}", std::process::id()));
+        fs::create_dir_all(root.join("ws")).unwrap();
+        let ws = fs::canonicalize(root.join("ws")).unwrap(); // macOS: /var is /private/var
+        fs::create_dir_all(ws.join("plain/deep")).unwrap();
+        fs::create_dir_all(ws.join(".hidden")).unwrap();
+        fs::create_dir_all(ws.join("repo/sub")).unwrap();
+        fs::create_dir_all(ws.join("repo/.git")).unwrap();
+        fs::write(ws.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let home = root.join("home");
+
+        assert_eq!(adopt_target(&ws, &ws.join("plain"), &home), Some(ws.join("plain")));
+        assert_eq!(adopt_target(&ws, &ws.join("plain/deep"), &home), Some(ws.join("plain")));
+        assert_eq!(adopt_target(&ws, &ws.join(".hidden"), &home), None);
+        assert_eq!(adopt_target(&ws, &ws, &home), None);
+        assert_eq!(adopt_target(&ws, &ws.join("plain"), &ws), None, "never under home");
+        assert_eq!(adopt_target(&ws, &ws.join("repo/sub"), &ws), Some(ws.join("repo")), "repos even under home");
+        fs::remove_dir_all(&root).unwrap();
     }
 }
