@@ -54,7 +54,10 @@ well-known palettes, and any Ghostty theme file in `~/.config/pmux/themes`, `~/.
 Ghostty itself; `[colors]` overrides single colours. `[keys]` and `[prefix_keys]` rebind shortcuts (the file
 lists every command).
 
-Run `pmux integration install claude` to let Claude Code report its session, so it resumes after restarts.
+Run `pmux integration install claude` (or `opencode`) to let the agent report its session and folder, so it
+resumes after restarts and its tab follows it into a worktree. Any other agent can do the same from its own
+hook or plugin with `pmux agent cwd <dir>` and `pmux agent session <id>`; an agent without one still has its
+process folder followed while it runs.
 
 ### Syntax highlighting
 

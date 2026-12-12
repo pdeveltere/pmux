@@ -68,7 +68,9 @@ usage:
   pmux worktree rm <dir> [--force]     delete a linked worktree (git worktree remove)
   pmux guide                how agents should use pmux
   pmux import herdr [--run] open Herdr's live terminals here (claude sessions resumed)
-  pmux integration install claude   let Claude report its session (for resume after restarts)
+  pmux agent cwd <dir>      report my agent's folder (its hook or plugin runs this)
+  pmux agent session <id>   report my agent's session (for resume after restarts)
+  pmux integration install claude|opencode   let the agent report its session and folder
   pmux language ls|install|rm|add   syntax highlighting languages (see pmux language)
 
 Terminals keep running when the window closes. With no window open, the terminal
@@ -300,6 +302,7 @@ fn main() {
         Some("hold") => std::process::exit(hold::run(&args[1..])),
         Some("import") => std::process::exit(import::main(&args[1..])),
         Some("hook") => std::process::exit(hook::run(&args[1..])),
+        Some("agent") => std::process::exit(hook::agent(&args[1..])),
         // Debugging agent manifests: `pmux detect claude [title] < screen.txt`
         Some("detect") => std::process::exit(detect::cli(&args[1..])),
         Some("language" | "languages") => std::process::exit(languages::cli(&args[1..])),

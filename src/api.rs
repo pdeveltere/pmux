@@ -19,6 +19,7 @@ Orient (only when the task involves other panes):
 
 Identity:
   pmux title \"Review auth\"  2-4 words, role first, distinct from siblings
+  pmux agent cwd <dir>     report the folder my session works in, so my tab follows it
 
 Coordinate:
   pmux read %2 40           last 40 lines of pane %2
