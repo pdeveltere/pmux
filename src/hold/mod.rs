@@ -167,6 +167,9 @@ struct Handed {
     argv: Vec<String>,
     session: Option<String>,
     shell_cwd: Option<PathBuf>,
+    /// Its folder comes from its own hook (`pmux agent cwd`): don't also follow the process.
+    #[serde(default)]
+    hooked_cwd: bool,
 }
 
 pub fn sock_path() -> PathBuf {
@@ -212,6 +215,8 @@ struct Term {
     detect_due: bool,
     /// The shell's own folder when last probed: a change is a `cd`.
     shell_cwd: Option<PathBuf>,
+    /// Its folder comes from its own hook (`pmux agent cwd`): don't also follow the process.
+    hooked_cwd: bool,
 }
 
 impl Term {

@@ -373,6 +373,7 @@ impl Holder {
             last_detect: long_ago,
             detect_due: false,
             shell_cwd: None,
+            hooked_cwd: false,
         };
         self.terms.insert(id, t);
         Ok(())
@@ -434,6 +435,8 @@ impl Holder {
                     t.info.agent.clone_from(&a);
                     t.info.meta.state = None;
                     t.info.worked = false;
+                    // A new agent may have a hook of its own (`pmux agent cwd`).
+                    t.hooked_cwd = false;
                     // The hook may report the session before the agent is seen here: keep it
                     // until the agent exits.
                     if a.is_none() {
@@ -452,12 +455,21 @@ impl Holder {
         // At the shell's prompt: a `cd` moves where the terminal works. Only a change counts, so
         // an agent exiting (its shell still where it started) doesn't move anything.
         let Some(t) = self.terms.get_mut(&id) else { return };
-        if t.info.agent.is_none() && t.pgid == t.shell {
-            if let Some(cwd) = pty::proc_cwd(t.shell) {
-                if t.shell_cwd.replace(cwd.clone()).is_some_and(|old| old != cwd) {
-                    self.set_cwd(id, &cwd);
-                }
+        let moved = if t.info.agent.is_some() {
+            // An agent without a hook of its own (`pmux agent cwd`): follow its process, so an
+            // agent that `cd`s into a worktree takes its tab along, whatever the agent.
+            if t.hooked_cwd {
+                None
+            } else {
+                pty::proc_cwd(t.pgid).filter(|c| t.info.cwd.as_deref() != Some(c.as_path()))
             }
+        } else if t.pgid == t.shell {
+            pty::proc_cwd(t.shell).filter(|cwd| t.shell_cwd.replace(cwd.clone()).is_some_and(|old| old != *cwd))
+        } else {
+            None
+        };
+        if let Some(cwd) = moved {
+            self.set_cwd(id, &cwd);
         }
     }
 

@@ -121,6 +121,10 @@ impl Holder {
             ["agent-cwd", _agent, dir] => match me {
                 Some(id) => {
                     let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| PathBuf::from(dir));
+                    // Its hook knows better than its process: don't also follow that.
+                    if let Some(t) = self.terms.get_mut(&id) {
+                        t.hooked_cwd = true;
+                    }
                     self.set_cwd(id, &dir);
                     Reply::ok("")
                 }
