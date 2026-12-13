@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # One pull request per month for each ecosystem
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups: { actions: { patterns: ["*"] } }
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: monthly }
+    groups: { cargo: { patterns: ["*"] } }
