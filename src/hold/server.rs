@@ -214,7 +214,9 @@ impl Holder {
             }
             In::Output(id, data) => self.output(id, &data),
             In::Exit(id) => {
-                if self.terms.remove(&id).is_some() {
+                if let Some(t) = self.terms.remove(&id) {
+                    // What it started in the background goes with it.
+                    reap::reap(None, t.tab_var());
                     self.send(EXIT, id, &[]);
                     self.save();
                 }
@@ -301,6 +303,8 @@ impl Holder {
                             unsafe { libc::kill(-pg, libc::SIGHUP) };
                         }
                     }
+                    // Also what runs in sessions of its own, which the hangup doesn't reach.
+                    reap::reap((t.shell > 1).then_some(t.shell), t.tab_var());
                 }
             }
             LAYOUT => {
@@ -330,11 +334,19 @@ impl Holder {
         }
     }
 
-    pub(super) fn spawn(&mut self, id: u32, s: Spawn) -> Result<(), String> {
+    pub(super) fn spawn(&mut self, id: u32, mut s: Spawn) -> Result<(), String> {
         if self.terms.contains_key(&id) {
             return Err(format!("terminal {id} exists"));
         }
         self.next_id = self.next_id.max(id + 1);
+        // Marks every process the tab starts, so closing it can find them (`reap`). Unique
+        // across holders: pane ids repeat between instances.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let token = format!("{id}.{nanos:x}.{}", std::process::id());
+        match s.env.iter_mut().find(|(k, _)| k == TAB_VAR) {
+            Some(e) => e.1 = token,
+            None => s.env.push((TAB_VAR.to_string(), token)),
+        }
         let env: Vec<(&str, String)> = s.env.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
         let p = pty::spawn(&s.cwd, s.rows, s.cols, &env).map_err(|e| e.to_string())?;
         let r = p.master.try_clone().map_err(|e| e.to_string())?;
