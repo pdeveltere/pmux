@@ -16,7 +16,7 @@ regex = { version = "1", default-features = false, features = ["std", "unicode",
 serde = { version = "1", features = ["derive"] }
 # Pinned so swash shares skrifa/read-fonts with cosmic-text 0.19 (0.2.10 pulls newer copies of both).
 # Bump together with cosmic-text.
-swash = { version = "=0.2.10", default-features = false }
+swash = { version = "=0.2.9", default-features = false }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = "1.2.1"
 toml_edit = "0.25"
@@ -36,7 +36,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 wgpu = { version = "31", default-features = false, features = ["metal", "wgsl", "std"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-wgpu = { version = "27", default-features = false, features = ["vulkan", "gles", "wgsl", "std"] }
+wgpu = { version = "31", default-features = false, features = ["vulkan", "gles", "wgsl", "std"] }
 
 # Dependencies build without debug info: faster cold builds and links in fresh worktrees.
 # pmux itself keeps full debug info.
