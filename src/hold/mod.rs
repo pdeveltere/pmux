@@ -18,6 +18,7 @@
 mod client;
 mod handoff;
 mod offline;
+mod reap;
 mod saved;
 mod server;
 mod wire;
@@ -167,6 +168,9 @@ struct Handed {
     argv: Vec<String>,
     session: Option<String>,
     shell_cwd: Option<PathBuf>,
+    /// Its folder comes from its own hook (`pmux agent cwd`): don't also follow the process.
+    #[serde(default)]
+    hooked_cwd: bool,
 }
 
 pub fn sock_path() -> PathBuf {
@@ -212,13 +216,27 @@ struct Term {
     detect_due: bool,
     /// The shell's own folder when last probed: a change is a `cd`.
     shell_cwd: Option<PathBuf>,
+    /// Its folder comes from its own hook (`pmux agent cwd`): don't also follow the process.
+    hooked_cwd: bool,
 }
 
 impl Term {
     fn write(&mut self, b: &[u8]) {
         let _ = self.master.write_all(b);
     }
+
+    /// The environment entry its processes carry: `PMUX_TAB`, or `PMUX_PANE` for a shell started
+    /// before there was one.
+    fn tab_var(&self) -> String {
+        match self.spawn.env.iter().find(|(k, _)| k == TAB_VAR) {
+            Some((_, v)) => reap::tab_var(v),
+            None => format!("PMUX_PANE=%{}", self.info.id),
+        }
+    }
 }
+
+/// The variable that marks a tab's processes.
+const TAB_VAR: &str = "PMUX_TAB";
 
 struct Holder {
     terms: BTreeMap<u32, Term>,

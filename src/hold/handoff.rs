@@ -89,6 +89,7 @@ impl Holder {
                     argv: t.argv.clone(),
                     session: t.session.clone(),
                     shell_cwd: t.shell_cwd.clone(),
+                    hooked_cwd: t.hooked_cwd,
                 })
                 .collect(),
         };
@@ -151,6 +152,7 @@ impl Holder {
                     last_detect: long_ago,
                     detect_due: false,
                     shell_cwd: h.shell_cwd,
+                    hooked_cwd: h.hooked_cwd,
                 },
             );
             read_term(id, r, None, self.stop.0, self.tx.clone());

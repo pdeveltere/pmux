@@ -214,7 +214,9 @@ impl Holder {
             }
             In::Output(id, data) => self.output(id, &data),
             In::Exit(id) => {
-                if self.terms.remove(&id).is_some() {
+                if let Some(t) = self.terms.remove(&id) {
+                    // What it started in the background goes with it.
+                    reap::reap(None, t.tab_var());
                     self.send(EXIT, id, &[]);
                     self.save();
                 }
@@ -301,6 +303,8 @@ impl Holder {
                             unsafe { libc::kill(-pg, libc::SIGHUP) };
                         }
                     }
+                    // Also what runs in sessions of its own, which the hangup doesn't reach.
+                    reap::reap((t.shell > 1).then_some(t.shell), t.tab_var());
                 }
             }
             LAYOUT => {
@@ -330,11 +334,19 @@ impl Holder {
         }
     }
 
-    pub(super) fn spawn(&mut self, id: u32, s: Spawn) -> Result<(), String> {
+    pub(super) fn spawn(&mut self, id: u32, mut s: Spawn) -> Result<(), String> {
         if self.terms.contains_key(&id) {
             return Err(format!("terminal {id} exists"));
         }
         self.next_id = self.next_id.max(id + 1);
+        // Marks every process the tab starts, so closing it can find them (`reap`). Unique
+        // across holders: pane ids repeat between instances.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let token = format!("{id}.{nanos:x}.{}", std::process::id());
+        match s.env.iter_mut().find(|(k, _)| k == TAB_VAR) {
+            Some(e) => e.1 = token,
+            None => s.env.push((TAB_VAR.to_string(), token)),
+        }
         let env: Vec<(&str, String)> = s.env.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
         let p = pty::spawn(&s.cwd, s.rows, s.cols, &env).map_err(|e| e.to_string())?;
         let r = p.master.try_clone().map_err(|e| e.to_string())?;
@@ -373,6 +385,7 @@ impl Holder {
             last_detect: long_ago,
             detect_due: false,
             shell_cwd: None,
+            hooked_cwd: false,
         };
         self.terms.insert(id, t);
         Ok(())
@@ -434,6 +447,8 @@ impl Holder {
                     t.info.agent.clone_from(&a);
                     t.info.meta.state = None;
                     t.info.worked = false;
+                    // A new agent may have a hook of its own (`pmux agent cwd`).
+                    t.hooked_cwd = false;
                     // The hook may report the session before the agent is seen here: keep it
                     // until the agent exits.
                     if a.is_none() {
@@ -452,12 +467,21 @@ impl Holder {
         // At the shell's prompt: a `cd` moves where the terminal works. Only a change counts, so
         // an agent exiting (its shell still where it started) doesn't move anything.
         let Some(t) = self.terms.get_mut(&id) else { return };
-        if t.info.agent.is_none() && t.pgid == t.shell {
-            if let Some(cwd) = pty::proc_cwd(t.shell) {
-                if t.shell_cwd.replace(cwd.clone()).is_some_and(|old| old != cwd) {
-                    self.set_cwd(id, &cwd);
-                }
+        let moved = if t.info.agent.is_some() {
+            // An agent without a hook of its own (`pmux agent cwd`): follow its process, so an
+            // agent that `cd`s into a worktree takes its tab along, whatever the agent.
+            if t.hooked_cwd {
+                None
+            } else {
+                pty::proc_cwd(t.pgid).filter(|c| t.info.cwd.as_deref() != Some(c.as_path()))
             }
+        } else if t.pgid == t.shell {
+            pty::proc_cwd(t.shell).filter(|cwd| t.shell_cwd.replace(cwd.clone()).is_some_and(|old| old != *cwd))
+        } else {
+            None
+        };
+        if let Some(cwd) = moved {
+            self.set_cwd(id, &cwd);
         }
     }
 
