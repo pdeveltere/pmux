@@ -49,14 +49,63 @@ pub fn find(text: &str, at: usize, root: &Path) -> Option<Link> {
     file_link(tok, root)
 }
 
-/// How many extra lines a path may run onto when a program wraps it with hard newlines.
+/// How many extra lines a link may run onto when a program wraps it with hard newlines.
 const MAX_HARD_WRAPS: usize = 3;
+
+/// A Markdown destination can span hard newlines in a rendered diff. Require the
+/// closing delimiter so an ordinary URL at the end of a line never absorbs prose.
+fn wrapped_destination(lines: &[String], idx: usize, at: usize) -> Option<Link> {
+    for start in (idx.saturating_sub(MAX_HARD_WRAPS)..=idx).rev() {
+        let Some((prefix, head)) = lines[start].rsplit_once("](") else { continue };
+        let head = head.trim_end();
+        if !["https://", "http://", "file://"].iter().any(|scheme| head.starts_with(scheme)) || head.chars().any(stop) {
+            continue;
+        }
+        // Claude Code repeats the diff sign in the same column on continuation rows.
+        let gutter = prefix
+            .chars()
+            .enumerate()
+            .find(|(_, c)| !c.is_whitespace() && !c.is_ascii_digit())
+            .filter(|(_, c)| matches!(c, '+' | '-'));
+        let mut hit =
+            idx == start && (prefix.chars().count() + 2..lines[start].trim_end().chars().count()).contains(&at);
+        let mut url = head.to_owned();
+        for (row, line) in lines.iter().enumerate().skip(start + 1).take(MAX_HARD_WRAPS) {
+            let mut tail = line.trim_start();
+            if let Some((col, sign)) = gutter {
+                if line.chars().take_while(|c| c.is_whitespace()).count() == col {
+                    let Some(rest) = tail.strip_prefix(sign) else { break };
+                    tail = rest.trim_start();
+                }
+            }
+            let offset = line[..line.len() - tail.len()].chars().count();
+            let tail = tail.trim_end();
+            let end = tail.find(stop).unwrap_or(tail.len());
+            let part = &tail[..end];
+            if part.contains("://") || tail.is_empty() {
+                break;
+            }
+            hit |= idx == row && (offset..offset + part.chars().count()).contains(&at);
+            url.push_str(part);
+            if end < tail.len() {
+                if hit && tail[end..].starts_with(')') {
+                    return Some(Link::Url(url));
+                }
+                break;
+            }
+        }
+    }
+    None
+}
 
 /// The link at char `at` of `lines[idx]`. Programs that lay out their own text (Claude Code,
 /// for one) break a long path with real newlines, so the terminal can't tell it wrapped: the
 /// longest existing path made by joining the clicked line with its neighbours (indents trimmed)
 /// wins over the piece on the clicked line alone.
 pub fn find_wrapped(lines: &[String], idx: usize, at: usize, root: &Path) -> Option<Link> {
+    if let Some(link) = wrapped_destination(lines, idx, at) {
+        return Some(link);
+    }
     let base = find(&lines[idx], at, root);
     let mut best = base.as_ref().and_then(|l| match l {
         Link::File { path, .. } => Some(path.as_os_str().len()),
@@ -224,6 +273,23 @@ mod tests {
         assert_eq!(find("plain words", 2, root), None);
         let t = "--- a/src/main.rs";
         assert_eq!(find(t, 8, root), Some(Link::File { path: root.join("src/main.rs"), line: None, col: None }));
+    }
+
+    #[test]
+    fn wrapped_markdown_url_in_diff() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let lines = [
+            " 16 +[requires clients that support it](https://docs.aws.amazon.com/AmazonElastiCa    ".into(),
+            "    +che/latest/dg/WhatIs.deployment.html), so".into(),
+        ];
+        let want =
+            Some(Link::Url("https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/WhatIs.deployment.html".into()));
+        assert_eq!(find_wrapped(&lines, 0, 50, root), want);
+        assert_eq!(find_wrapped(&lines, 1, 5, root), want);
+        assert_eq!(find_wrapped(&lines, 1, 4, root), None);
+        assert_eq!(find_wrapped(&lines, 1, 44, root), None);
+        let lines = ["https://example.com".into(), "  next)".into()];
+        assert_eq!(find_wrapped(&lines, 0, 5, root), Some(Link::Url("https://example.com".into())));
     }
 
     #[test]
