@@ -152,7 +152,7 @@ fn system_fallback(path: &std::path::Path, index: u32, c: char) -> Option<String
         fn CFArrayGetValueAtIndex(a: *const c_void, i: isize) -> *const c_void;
         fn CFRelease(o: *const c_void);
     }
-    let url = unsafe { NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())) };
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     let text = NSString::from_str(c.encode_utf8(&mut [0u8; 4]));
     unsafe {
         let descs = CTFontManagerCreateFontDescriptorsFromURL(&url);

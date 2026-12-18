@@ -6,35 +6,31 @@
 use crate::app::{Ev, Tx};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, Sel};
-use objc2::{declare_class, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem};
-use objc2_foundation::{MainThreadMarker, NSPoint, NSString};
+use objc2_foundation::{NSPoint, NSString};
 use std::sync::OnceLock;
 
 static PROXY: OnceLock<Tx> = OnceLock::new();
 
-declare_class!(
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and Target doesn't implement Drop.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PmuxMenuTarget"]
     struct Target;
 
-    unsafe impl ClassType for Target {
-        type Super = NSObject;
-        type Mutability = mutability::MainThreadOnly;
-        const NAME: &'static str = "PmuxMenuTarget";
-    }
-
-    impl DeclaredClass for Target {}
-
-    unsafe impl Target {
-        #[method(openSettings:)]
+    impl Target {
+        #[unsafe(method(openSettings:))]
         fn open_settings(&self, _sender: *mut AnyObject) {
             if let Some(p) = PROXY.get() {
                 let _ = p.send_event(Ev::OpenSettings);
             }
         }
 
-        #[method(shortcut:)]
+        #[unsafe(method(shortcut:))]
         fn shortcut(&self, sender: &NSMenuItem) {
-            press(MainThreadMarker::from(self), sender);
+            press(self.mtm(), sender);
         }
     }
 );
@@ -59,24 +55,23 @@ fn press(mtm: MainThreadMarker, it: &NSMenuItem) {
     let Some(win) = app.keyWindow() else { return };
     // Typed: the key event is already there.
     if let Some(ev) = app.currentEvent() {
-        if unsafe { ev.r#type() } == NSEventType::KeyDown {
+        if ev.r#type() == NSEventType::KeyDown {
             return win.sendEvent(&ev);
         }
     }
     // Clicked: press and release the key with the item's modifiers. The release carries the
     // modifiers actually held, so the app's modifier state is right again afterwards.
-    let key = unsafe { it.keyEquivalent() };
-    let mods = unsafe { it.keyEquivalentModifierMask() };
-    let code = unsafe { it.tag() } as u16;
-    let chars = if mods.contains(NSEventModifierFlags::NSEventModifierFlagShift) {
+    let key = it.keyEquivalent();
+    let mods = it.keyEquivalentModifierMask();
+    let code = it.tag() as u16;
+    let chars = if mods.contains(NSEventModifierFlags::Shift) {
         NSString::from_str(&key.to_string().to_uppercase())
     } else {
         key.clone()
     };
-    let held = unsafe { NSEvent::modifierFlags_class() };
+    let held = NSEvent::modifierFlags_class();
     for (ty, flags) in [(NSEventType::KeyDown, mods), (NSEventType::KeyUp, held)] {
-        let ev = unsafe {
-            NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        let ev = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
                 ty,
                 NSPoint::new(0.0, 0.0),
                 flags,
@@ -87,8 +82,7 @@ fn press(mtm: MainThreadMarker, it: &NSMenuItem) {
                 &key,
                 false,
                 code,
-            )
-        };
+            );
         if let Some(ev) = ev {
             win.sendEvent(&ev);
         }
@@ -112,9 +106,7 @@ fn item(
         )
     };
     if shift {
-        it.setKeyEquivalentModifierMask(
-            NSEventModifierFlags::NSEventModifierFlagCommand | NSEventModifierFlags::NSEventModifierFlagShift,
-        );
+        it.setKeyEquivalentModifierMask(NSEventModifierFlags::Command | NSEventModifierFlags::Shift);
     }
     unsafe { it.setTarget(Some(target)) };
     it
@@ -127,31 +119,29 @@ pub fn install(proxy: Tx) {
     }
     let Some(mtm) = MainThreadMarker::new() else { return };
     let app = NSApplication::sharedApplication(mtm);
-    let Some(bar) = (unsafe { app.mainMenu() }) else { return };
-    let Some(app_menu) = (unsafe { bar.itemAtIndex(0) }).and_then(|i| unsafe { i.submenu() }) else { return };
-    let target: Retained<Target> = unsafe { msg_send_id![mtm.alloc::<Target>(), init] };
+    let Some(bar) = app.mainMenu() else { return };
+    let Some(app_menu) = bar.itemAtIndex(0).and_then(|i| i.submenu()) else { return };
+    let target: Retained<Target> = unsafe { msg_send![Target::alloc(mtm), init] };
 
     // After "About pmux" and its separator: About, —, Settings…, —, Services, …
-    unsafe {
-        let at = app_menu.numberOfItems().min(2);
-        app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), at);
-        app_menu.insertItem_atIndex(&item(mtm, "Settings…", sel!(openSettings:), ",", false, &target), at);
-    }
+    let at = app_menu.numberOfItems().min(2);
+    app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), at);
+    app_menu.insertItem_atIndex(&item(mtm, "Settings…", sel!(openSettings:), ",", false, &target), at);
 
     let title = NSString::from_str("Edit");
-    let edit = unsafe { NSMenu::initWithTitle(mtm.alloc(), &title) };
+    let edit = NSMenu::initWithTitle(mtm.alloc(), &title);
     for e in EDIT {
         match e {
             Some((t, key, shift, code)) => {
                 let it = item(mtm, t, sel!(shortcut:), key, *shift, &target);
-                unsafe { it.setTag(*code as isize) };
+                it.setTag(*code as isize);
                 edit.addItem(&it);
             }
             None => edit.addItem(&NSMenuItem::separatorItem(mtm)),
         }
     }
     let top = NSMenuItem::new(mtm);
-    unsafe { top.setTitle(&title) };
+    top.setTitle(&title);
     top.setSubmenu(Some(&edit));
     bar.addItem(&top);
 

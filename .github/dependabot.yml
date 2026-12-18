@@ -10,3 +10,5 @@ updates:
     directory: /
     schedule: { interval: monthly }
     groups: { cargo: { patterns: ["*"] } }
+    # Pinned in Cargo.toml: bump it together with cosmic-text.
+    ignore: [{ dependency-name: swash }]

@@ -37,8 +37,9 @@ pub fn trash(p: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         use objc2_foundation::{NSFileManager, NSString, NSURL};
-        let url = unsafe { NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy())) };
-        unsafe { NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None) }
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()));
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&url, None)
             .map_err(|e| e.localizedDescription().to_string())
     }
     #[cfg(not(target_os = "macos"))]

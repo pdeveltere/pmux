@@ -116,24 +116,28 @@ pub struct Gpu {
 
 impl Gpu {
     pub fn new(window: &Arc<Window>) -> Self {
-        let instance =
-            wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::PRIMARY, ..Default::default() });
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()))
+        });
         let surface = instance.create_surface(window.clone()).expect("surface");
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::LowPower,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         }))
         .expect("no GPU adapter");
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
         let caps = surface.get_capabilities(&adapter);
         // Blend in sRGB space (like native terminals): pick a non-sRGB surface format.
-        let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]);
+        let format = caps.formats.iter().copied().find(|f| !f.has_srgb_suffix()).unwrap_or(caps.formats[0]);
         let size = window.inner_size();
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
             width: size.width.max(1),
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::Fifo,
@@ -189,8 +193,8 @@ impl Gpu {
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[&bgl],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
         });
         let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -200,11 +204,11 @@ impl Gpu {
                 module: &module,
                 entry_point: Some("vs"),
                 compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Inst>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &attrs,
-                }],
+                })],
             },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
             depth_stencil: None,
@@ -219,7 +223,7 @@ impl Gpu {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         let inst_cap = 4096;
@@ -251,6 +255,7 @@ impl Gpu {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     }
 
@@ -313,17 +318,24 @@ impl Gpu {
         );
     }
 
-    /// Draw a frame. False when the surface was outdated or lost: it's reconfigured, and the
-    /// caller should draw again.
+    /// Draw a frame. False when the surface wasn't ready, or was outdated or lost (then it's
+    /// reconfigured): the caller should draw again. A hidden window's frame is skipped, which
+    /// counts as drawn: becoming visible draws (`WindowEvent::Occluded`).
     pub fn render(&mut self, insts: &[Inst], clear: [f32; 3]) -> bool {
-        let Ok(frame) = self.surface.get_current_texture() else {
-            self.surface.configure(&self.device, &self.config);
-            return false;
+        use wgpu::CurrentSurfaceTexture as Cur;
+        let frame = match self.surface.get_current_texture() {
+            Cur::Success(f) | Cur::Suboptimal(f) => f,
+            Cur::Occluded => return true,
+            Cur::Timeout => return false,
+            Cur::Outdated | Cur::Lost | Cur::Validation => {
+                self.surface.configure(&self.device, &self.config);
+                return false;
+            }
         };
         let view = frame.texture.create_view(&Default::default());
         let enc = self.encode(&view, insts, clear);
         self.queue.submit([enc.finish()]);
-        frame.present();
+        self.queue.present(frame);
         true
     }
 
@@ -339,6 +351,7 @@ impl Gpu {
             format: self.config.format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = tex.create_view(&Default::default());
         let mut enc = self.encode(&view, insts, clear);
@@ -361,7 +374,7 @@ impl Gpu {
         let slice = buf.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().expect("snapshot buffer");
         let mut out = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h {
             let s = (y * row) as usize;
@@ -402,6 +415,7 @@ impl Gpu {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             if !insts.is_empty() {
                 pass.set_pipeline(&self.pipeline);

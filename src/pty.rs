@@ -106,7 +106,7 @@ pub fn proc_args(pid: i32) -> Vec<String> {
     // argc, the executable path, padding NULs, then argv.
     let argc = i32::from_ne_bytes(buf[..4].try_into().unwrap()) as usize;
     let rest = &buf[4..len];
-    let start = rest.iter().position(|b| *b == 0).map_or(rest.len(), |i| i);
+    let start = rest.iter().position(|b| *b == 0).unwrap_or(rest.len());
     let rest = &rest[start..];
     let first = rest.iter().position(|b| *b != 0).unwrap_or(rest.len());
     rest[first..].split(|b| *b == 0).take(argc).map(|s| String::from_utf8_lossy(s).into_owned()).collect()
