@@ -50,15 +50,19 @@ pub fn find(text: &str, at: usize, root: &Path) -> Option<Link> {
 }
 
 /// How many extra lines a link may run onto when a program wraps it with hard newlines.
-const MAX_HARD_WRAPS: usize = 3;
+const MAX_URL_WRAPS: usize = 16;
+// File lookup tries every combination of rows on both sides of the click.
+const MAX_PATH_WRAPS: usize = 3;
 
 /// A Markdown destination can span hard newlines in a rendered diff. Require the
 /// closing delimiter so an ordinary URL at the end of a line never absorbs prose.
 fn wrapped_destination(lines: &[String], idx: usize, at: usize) -> Option<Link> {
-    for start in (idx.saturating_sub(MAX_HARD_WRAPS)..=idx).rev() {
+    for start in (idx.saturating_sub(MAX_URL_WRAPS)..=idx).rev() {
         let Some((prefix, head)) = lines[start].rsplit_once("](") else { continue };
         let head = head.trim_end();
-        if !["https://", "http://", "file://"].iter().any(|scheme| head.starts_with(scheme)) || head.chars().any(stop) {
+        if !["https://", "http://", "file://"].iter().any(|scheme| head.starts_with(scheme) || scheme.starts_with(head))
+            || head.chars().any(stop)
+        {
             continue;
         }
         // Claude Code repeats the diff sign in the same column on continuation rows.
@@ -70,7 +74,7 @@ fn wrapped_destination(lines: &[String], idx: usize, at: usize) -> Option<Link> 
         let mut hit =
             idx == start && (prefix.chars().count() + 2..lines[start].trim_end().chars().count()).contains(&at);
         let mut url = head.to_owned();
-        for (row, line) in lines.iter().enumerate().skip(start + 1).take(MAX_HARD_WRAPS) {
+        for (row, line) in lines.iter().enumerate().skip(start + 1).take(MAX_URL_WRAPS) {
             let mut tail = line.trim_start();
             if let Some((col, sign)) = gutter {
                 if line.chars().take_while(|c| c.is_whitespace()).count() == col {
@@ -82,13 +86,18 @@ fn wrapped_destination(lines: &[String], idx: usize, at: usize) -> Option<Link> 
             let tail = tail.trim_end();
             let end = tail.find(stop).unwrap_or(tail.len());
             let part = &tail[..end];
-            if part.contains("://") || tail.is_empty() {
+            if tail.is_empty() {
                 break;
             }
             hit |= idx == row && (offset..offset + part.chars().count()).contains(&at);
             url.push_str(part);
             if end < tail.len() {
-                if hit && tail[end..].starts_with(')') {
+                if hit
+                    && tail[end..].starts_with(')')
+                    && url.split_once("://").is_some_and(|(scheme, rest)| {
+                        matches!(scheme, "http" | "https" | "file") && !rest.is_empty() && !rest.contains("://")
+                    })
+                {
                     return Some(Link::Url(url));
                 }
                 break;
@@ -115,8 +124,8 @@ pub fn find_wrapped(lines: &[String], idx: usize, at: usize, root: &Path) -> Opt
         return base;
     }
     let mut out = base;
-    for b in 0..=idx.min(MAX_HARD_WRAPS) {
-        for f in 0..lines.len().saturating_sub(idx + 1).min(MAX_HARD_WRAPS) + 1 {
+    for b in 0..=idx.min(MAX_PATH_WRAPS) {
+        for f in 0..lines.len().saturating_sub(idx + 1).min(MAX_PATH_WRAPS) + 1 {
             if b == 0 && f == 0 {
                 continue;
             }
@@ -199,7 +208,7 @@ impl App {
         let mut lines = vec![text(here, &mut at)];
         let (mut up, mut down) = (here, here);
         let mut idx = 0;
-        for _ in 0..MAX_HARD_WRAPS {
+        for _ in 0..MAX_URL_WRAPS {
             if up.0 > top {
                 up = logical(up.0 - 1);
                 lines.insert(0, text(up, &mut 0));
@@ -254,7 +263,7 @@ fn open_external(what: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{find, find_wrapped, Link};
+    use super::{Link, find, find_wrapped};
     use std::path::Path;
 
     #[test]
@@ -273,6 +282,24 @@ mod tests {
         assert_eq!(find("plain words", 2, root), None);
         let t = "--- a/src/main.rs";
         assert_eq!(find(t, 8, root), Some(Link::File { path: root.join("src/main.rs"), line: None, col: None }));
+    }
+
+    #[test]
+    fn long_markdown_url_in_narrow_pane() {
+        let url = "https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/WhatIs.deployment.html?utm_source=pmux&utm_medium=terminal&utm_campaign=testing_very_long_markdown_urls_that_wrap_across_multiple_terminal_lines&test_parameter=abcdefghijklmnopqrstuvwxyz0123456789";
+        let label = "[Redis documentation](";
+        let text = format!("{label}{url})");
+        for width in [25, 40, 60, 80] {
+            let lines: Vec<_> =
+                text.as_bytes().chunks(width).map(|chunk| String::from_utf8(chunk.to_vec()).unwrap()).collect();
+            for pos in label.len()..text.len() - 1 {
+                assert_eq!(
+                    find_wrapped(&lines, pos / width, pos % width, Path::new(".")),
+                    Some(Link::Url(url.into())),
+                    "width {width}, position {pos}"
+                );
+            }
+        }
     }
 
     #[test]
