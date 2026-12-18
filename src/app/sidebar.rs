@@ -478,6 +478,34 @@ impl App {
         self.dirty = true;
     }
 
+    /// Drop folders that were deleted or moved away on disk, like loading the config does: a
+    /// nested one without children of its own. One with panes still open stays until they close,
+    /// so no terminal is killed for it.
+    pub fn prune_missing(&mut self) {
+        let gone: Vec<PathBuf> = self
+            .flat()
+            .into_iter()
+            .filter(|(d, f)| *d > 0 && f.children.is_empty() && !f.path.exists())
+            .map(|(_, f)| f.path.clone())
+            .filter(|p| self.close_info(&Close::Folder(p.clone())).is_some_and(|(_, _, panes)| panes == 0))
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        for p in &gone {
+            if let Some(views) = self.folder_at(p).map(Folder::view_paths) {
+                self.step_out(&views);
+            }
+            take(&mut self.roots, p);
+            self.folded.remove(&folder_key(p));
+        }
+        self.name_roots();
+        let names: Vec<String> = gone.iter().map(|p| crate::util::file_name(p)).collect();
+        self.closed_tree(format!("removed {} (gone from disk)", names.join(", ")));
+        self.sel = self.sel.min(self.rows().len().saturating_sub(1));
+        self.dirty = true;
+    }
+
     /// Kill the panes in `paths`, and step out if one of them is the current view.
     pub(super) fn leave_views(&mut self, paths: &[PathBuf]) {
         self.remember_views(paths);

@@ -241,6 +241,7 @@ impl ApplicationHandler<Ev> for Runner {
                 app.window_focused = f;
                 // Back from another app (an editor, a terminal): files may have changed.
                 if f {
+                    app.prune_missing();
                     app.refresh_git();
                 }
             }

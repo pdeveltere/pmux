@@ -528,7 +528,11 @@ impl App {
                 self.behind.retain(|k, _| !scope.contains(k));
                 self.behind.extend(m);
             }
-            Ev::Git(changed) => self.reload_git_in(Some(&changed)),
+            Ev::Git(changed) => {
+                // A deleted checkout's git dir changes too: drop its row.
+                self.prune_missing();
+                self.reload_git_in(Some(&changed));
+            }
             Ev::Fs => {
                 let vis = self.files_visible_rows();
                 if let Some(e) = self.explorer_mut() {
