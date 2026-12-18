@@ -95,12 +95,26 @@ fn press(mtm: MainThreadMarker, it: &NSMenuItem) {
     }
 }
 
-fn item(mtm: MainThreadMarker, title: &str, action: Sel, key: &str, shift: bool, target: &Target) -> Retained<NSMenuItem> {
+fn item(
+    mtm: MainThreadMarker,
+    title: &str,
+    action: Sel,
+    key: &str,
+    shift: bool,
+    target: &Target,
+) -> Retained<NSMenuItem> {
     let it = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::from_str(title), Some(action), &NSString::from_str(key))
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            &NSString::from_str(title),
+            Some(action),
+            &NSString::from_str(key),
+        )
     };
     if shift {
-        it.setKeyEquivalentModifierMask(NSEventModifierFlags::NSEventModifierFlagCommand | NSEventModifierFlags::NSEventModifierFlagShift);
+        it.setKeyEquivalentModifierMask(
+            NSEventModifierFlags::NSEventModifierFlagCommand | NSEventModifierFlags::NSEventModifierFlagShift,
+        );
     }
     unsafe { it.setTarget(Some(target)) };
     it

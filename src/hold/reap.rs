@@ -43,7 +43,8 @@ pub(super) fn reap(shell: Option<i32>, var: String) {
             let procs = all();
             let mut targets = find(&procs, var.as_bytes());
             // The shell's tree as it was, minus pids that ended and were reused since.
-            targets.extend(tree.iter().filter(|(p, i)| procs.get(p).is_some_and(|n| n.start == i.start)).map(|(p, _)| *p));
+            targets
+                .extend(tree.iter().filter(|(p, i)| procs.get(p).is_some_and(|n| n.start == i.start)).map(|(p, _)| *p));
             let mut targets = descendants(&procs, &targets.into_iter().collect::<Vec<_>>());
             // An app opened from the tab, and its helpers, stay.
             let apps: Vec<i32> = targets.iter().copied().filter(|p| is_app(*p)).collect();
@@ -63,11 +64,8 @@ pub(super) fn reap(shell: Option<i32>, var: String) {
 fn find(procs: &HashMap<i32, Proc>, var: &[u8]) -> HashSet<i32> {
     let mine = ancestors(procs);
     let mut buf = Vec::new();
-    let found: Vec<i32> = procs
-        .keys()
-        .copied()
-        .filter(|p| !mine.contains(p) && env_has(*p, var, &mut buf) && !is_app(*p))
-        .collect();
+    let found: Vec<i32> =
+        procs.keys().copied().filter(|p| !mine.contains(p) && env_has(*p, var, &mut buf) && !is_app(*p)).collect();
     let mut out: HashSet<i32> = found.iter().copied().collect();
     for p in found {
         // Climb to launchd; a chain through the holder or the window belongs to a live tab.
@@ -175,7 +173,8 @@ fn env_has(pid: i32, var: &[u8], buf: &mut Vec<u8>) -> bool {
         let mut max: libc::c_int = 0;
         let mut len = std::mem::size_of::<libc::c_int>();
         let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
-        let ok = unsafe { libc::sysctl(mib.as_mut_ptr(), 2, (&raw mut max).cast(), &raw mut len, std::ptr::null_mut(), 0) };
+        let ok =
+            unsafe { libc::sysctl(mib.as_mut_ptr(), 2, (&raw mut max).cast(), &raw mut len, std::ptr::null_mut(), 0) };
         buf.resize(if ok == 0 && max > 0 { max as usize } else { 1 << 20 }, 0);
     }
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
