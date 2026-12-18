@@ -4,9 +4,11 @@
 //! out into a tab of its own. A folder inside a sidebar folder that isn't in the sidebar yet is
 //! added under that folder first: the git checkout holding the new directory, else (when the
 //! sidebar folder is a workspace other than `~`'s own folder) the sidebar folder's direct child it is in.
-use super::{App, Folder, Tab};
-use crate::{config, git};
+//! A folder whose last tab moves into a linked worktree leaves the sidebar, when nothing else is in
+//! it (no worktrees, no folders under it).
+use super::{App, Close, Folder, PromptKind, Tab};
 use crate::hold::Moved;
+use crate::{config, git};
 use std::path::{Path, PathBuf};
 
 impl App {
@@ -15,7 +17,35 @@ impl App {
         let Some(from) = self.panes.get(&id).filter(|p| p.is_term()).map(|p| p.view.clone()) else { return };
         self.adopt_repo(dir);
         let Some(to) = self.follow_target(&from, dir) else { return };
+        let wt = self.names(&to).2;
         self.move_pane(id, to);
+        if in_linked_worktree(dir) {
+            if let Some(name) = self.close_left(&from) {
+                self.say(format!("%{id} moved to {wt}; closed {name}, which was empty"));
+            }
+        }
+    }
+
+    /// Take the folder at `path`, which a tab just left, out of the sidebar if nothing is left in
+    /// it; its name. Files are never touched.
+    fn close_left(&mut self, path: &Path) -> Option<String> {
+        let folder = self.folder_at(path)?;
+        // Being typed in: a new folder or worktree is about to go under it.
+        let adding = self
+            .prompt
+            .as_ref()
+            .is_some_and(|p| matches!(&p.kind, PromptKind::AddProject(f) | PromptKind::NewWorktree(f) if f == path));
+        if adding || !self.panes_in(path).is_empty() || !is_bare(folder) {
+            return None;
+        }
+        let name = folder.name.clone();
+        // Rows shift: keep the same one selected.
+        let selected = self.rows().get(self.sel).and_then(|r| self.row_view(*r));
+        self.close(Close::Folder(path.to_path_buf()));
+        if let Some(i) = self.rows().iter().position(|r| selected.is_some() && self.row_view(*r) == selected) {
+            self.sel = i;
+        }
+        Some(name)
     }
 
     /// When the deepest view holding `dir` is a folder's own (not a worktree) and `dir` is below
@@ -82,6 +112,21 @@ impl App {
     }
 }
 
+/// Whether nothing is listed under `folder`: no folders and no linked worktrees. Those are read
+/// from disk, as one made a moment ago may not be in the sidebar yet.
+fn is_bare(folder: &Folder) -> bool {
+    folder.children.is_empty()
+        && !folder.has_linked()
+        && git::worktrees(&folder.path).is_none_or(|w| w.iter().all(|w| w.main))
+}
+
+/// Whether the checkout holding `dir` is a linked worktree (not a main checkout or a submodule).
+/// Reads `.git` files only, no subprocess.
+fn in_linked_worktree(dir: &Path) -> bool {
+    let Some((root, common)) = dir.ancestors().find_map(|a| Some((a, git::common_dir(a)?))) else { return false };
+    common.file_name() == Some(".git".as_ref()) && common.parent() != Some(root)
+}
+
 /// The folder to add under folder `view` for a terminal now in `dir` below it:
 /// - the git checkout holding `dir`, when that is below `view` (for a linked worktree, its main
 ///   checkout, and only when that is below `view` too). Reads `.git` files only, no subprocess.
@@ -108,7 +153,7 @@ fn adopt_target(view: &Path, dir: &Path, plain: bool) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::adopt_target;
+    use super::{adopt_target, in_linked_worktree, is_bare, Folder};
     use std::fs;
 
     #[test]
@@ -128,6 +173,38 @@ mod tests {
         assert_eq!(adopt_target(&ws, &ws, true), None);
         assert_eq!(adopt_target(&ws, &ws.join("plain"), false), None, "not under home or a project");
         assert_eq!(adopt_target(&ws, &ws.join("repo/sub"), false), Some(ws.join("repo")), "repos always");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_is_bare_until_it_has_a_worktree_or_a_child() {
+        let root = std::env::temp_dir().join(format!("pmux-left-{}", std::process::id()));
+        fs::create_dir_all(root.join("plain")).unwrap();
+        let root = fs::canonicalize(&root).unwrap(); // macOS: /var is /private/var
+        let (repo, wt) = (root.join("repo"), root.join("wt"));
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+
+        let mut plain = Folder::open(&root.join("plain")).unwrap();
+        let before = Folder::open(&repo).unwrap();
+        assert!(is_bare(&plain));
+        assert!(is_bare(&before));
+        assert!(!in_linked_worktree(&root.join("plain")));
+        assert!(!in_linked_worktree(&repo));
+
+        let admin = repo.join(".git/worktrees/wt");
+        fs::create_dir_all(&admin).unwrap();
+        fs::create_dir_all(wt.join("src")).unwrap();
+        fs::write(admin.join("HEAD"), "ref: refs/heads/wt\n").unwrap();
+        fs::write(admin.join("commondir"), "../..\n").unwrap();
+        fs::write(admin.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+        assert!(in_linked_worktree(&wt.join("src")));
+        assert!(!is_bare(&before), "made after the folder was last read");
+        assert!(!is_bare(&Folder::open(&repo).unwrap()));
+
+        plain.children.push(before);
+        assert!(!is_bare(&plain));
         fs::remove_dir_all(&root).unwrap();
     }
 }
